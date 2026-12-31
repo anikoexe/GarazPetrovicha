@@ -1,0 +1,20 @@
+Manifest-Version: 1.0
+
+Name: AndroidManifest.xml
+SHA-256-Digest: 8TZLwFUr4PzPWo+NHkqbggz185kjwrDnpSlv6dO5Jd0=
+
+Name: assets/index.html
+SHA-256-Digest: 4lnog5W/+bzokmG4j7qrfhyuAEKg1eurTvJpsPguVeM=
+
+Name: assets/three.min.js
+SHA-256-Digest: il9ySZA7VNMPefcIaZ0v7S1qHQdBpM1BN30fAbtaInE=
+
+Name: classes.dex
+SHA-256-Digest: rUoktT/kbHPjspnlakaCAyyDOH3Vzu586eUCzwIe6VE=
+
+Name: res/drawable/icon.xml
+SHA-256-Digest: T5fZsLEuCUYnNoqjmDLxsxGfFXAiLiXoee17nmJ0NBk=
+
+Name: resources.arsc
+SHA-256-Digest: 2ZxdbSWWCdb0AruArafiMu++TTHQwUNZZTSVqt9ak7o=
+

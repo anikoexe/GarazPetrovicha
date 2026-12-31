@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">Гараж у Деда 3D</string>
+    <string name="nav_garage">Гараж 3D</string>
+    <string name="nav_market">Барахолка</string>
+    <string name="nav_jobs">Халтурки</string>
+    <string name="nav_workshop">Мастерская</string>
+    <string name="cd_grandpa_avatar">Портрет Деда Петровича</string>
+    <string name="cd_moonshine_still">Медный самогонный аппарат деда</string>
+    <string name="cd_toast_scene">Праздничный тост с Дедом Петровичем</string>
+    <string name="cd_scanner_button">Активировать самогон-сканер</string>
+    <string name="cd_ignition_button">Завести или заглушить двигатель</string>
+    <string name="cd_hood_toggle">Открыть или закрыть капот</string>
+    <string name="cd_lift_toggle">Поднять или опустить машину на подъёмнике</string>
+</resources>

@@ -28,11 +28,12 @@ private data class SculptedCarProfile(
 )
 
 /**
- * High-detail 3D Sculpted Car Renderer supporting ALL 14 distinct vehicle silhouettes:
- * tapered hoods & windshields, octagonal multi-tone wheels, metallic/chameleon shaders,
- * signature body props (Pyrik air ears, Kabluk cargo box, Buhanka van roof, Pickup open bed,
- * Niva bullbar/roof rack, E34 kidney grille, JDM intercooler, Gelik spare wheel & side exhausts!),
- * side mirrors, rear taillights, license plate, ground contact shadow, and full 4-layer engine!
+ * High-Detail 3D Sculpted Car Renderer supporting ALL 14 distinct vehicle silhouettes:
+ * - World-space perspective-mapped rust, metallic flake, and chameleon paint textures
+ * - Smooth 12-segment 5-spoke 3D wheels with flared wheel arches & brake discs
+ * - Tapered cabins with front, side AND rear glass, chrome door handles, side body moldings
+ * - Front headlights + amber turn signals + rear taillight clusters + license plates
+ * - Detailed 4-layer engine with air-filter housing, battery terminals, valve ribs & animated pistons!
  */
 fun buildSculptedProjectCar3D(
     quads: MutableList<ProjectedQuad>,
@@ -81,35 +82,35 @@ fun buildSculptedProjectCar3D(
     val wid = prof.wid
     val bh = prof.bh
 
-    // Soft grounded shadow under the car (fades slightly when raised on hydraulic lift!)
+    // Soft grounded shadow under the car
     val shadowAlpha = (0.42f - liftHeight * 0.14f).coerceIn(0.14f, 0.42f)
-    addGroundShadow(quads, cam, centerX, centerZ, wid * 1.18f, len * 1.06f, alpha = shadowAlpha)
+    addGroundShadow(quads, cam, centerX, centerZ, wid * 1.22f, len * 1.08f, alpha = shadowAlpha)
 
-    val vib = if (state.engineRunning) sin(animTime * (26f + state.engineRpm * 0.01f)) * 0.012f else 0f
+    val vib = if (state.engineRunning) sin(animTime * (26f + state.engineRpm * 0.01f)) * 0.011f else 0f
     val carBaseY = prof.groundY + tuning.stance.heightOffset + liftHeight + vib
     val bodyY = carBaseY + bh * 0.5f
     val extAlpha = if (isXray) 0.22f else 1f
 
     val rawPaint = Color(tuning.paintHex)
     val bodyCol = when (bodyPart?.workStage ?: 3) {
-        0 -> lerpColor3D(rawPaint, Color(0xFF8C4624), (rustLevel * 0.66f).coerceIn(0f, 0.74f))
+        0 -> lerpColor3D(rawPaint, Color(0xFF8C4624), (rustLevel * 0.64f).coerceIn(0f, 0.72f))
         1 -> Color(0xFFA2AEBD)
         2 -> Color(0xFFDDE3EC)
         else -> rawPaint
     }.copy(alpha = extAlpha)
 
     val bodyGloss = (bodyPart?.workStage ?: 0) >= 3
-    val paintBrush = when {
+    val paintTex = when {
         isXray -> null
-        (bodyPart?.workStage ?: 0) == 0 && rustLevel > 0.2f -> tex.rustOverlayBrush
-        bodyGloss && tuning.paintFinish == PaintFinish.CHAMELEON -> tex.chameleonSheenBrush
-        bodyGloss && tuning.paintFinish == PaintFinish.METALLIC -> tex.metallicSheenBrush
+        (bodyPart?.workStage ?: 0) == 0 && rustLevel > 0.2f -> tex.rustOverlay
+        bodyGloss && tuning.paintFinish == PaintFinish.CHAMELEON -> tex.chameleonSheen
+        bodyGloss && tuning.paintFinish == PaintFinish.METALLIC -> tex.metallicSheen
         else -> null
     }
-    val paintBrushAlpha = when {
-        paintBrush == tex.rustOverlayBrush -> (rustLevel * 0.85f).coerceIn(0f, 0.85f)
-        paintBrush == tex.chameleonSheenBrush -> 0.46f
-        paintBrush == tex.metallicSheenBrush -> 0.34f
+    val paintTexAlpha = when {
+        paintTex == tex.rustOverlay -> (rustLevel * 0.85f).coerceIn(0f, 0.85f)
+        paintTex == tex.chameleonSheen -> 0.48f
+        paintTex == tex.metallicSheen -> 0.36f
         else -> 0f
     }
 
@@ -118,32 +119,55 @@ fun buildSculptedProjectCar3D(
     val bayFrontZ = rearZ + rearLen * 0.5f
     val bayLen = len - rearLen
 
-    // 1. Sculpted Main Body + Tapered Side Panels
+    // 1. Sculpted Main Body + Side Beltline Trim + Chrome Door Handles!
     addWorldBox(
         quads, hits, cam,
         centerX, bodyY, rearZ, wid, bh, rearLen,
         color = bodyCol,
-        textureBrush = paintBrush,
-        textureAlpha = paintBrushAlpha,
-        outlineColor = ink, outlineW = 2.5f,
+        texture = paintTex,
+        textureAlpha = paintTexAlpha,
+        outlineColor = ink, outlineW = 2.0f,
         target = FocusedTarget.CarPart(PartType.BODY_RUST_PANELS, "Кузов и ЛКП", "Зачистить / покрасить кузов"),
         specular = bodyGloss
     )
+    // Crisp side body trim molding + chrome door handles on both doors!
+    if (!isXray) {
+        val trimCol = Color(0xFF242B38).copy(alpha = extAlpha)
+        val chromeCol = Color(0xFFE4EEF8).copy(alpha = extAlpha)
+        for (side in floatArrayOf(-1f, 1f)) {
+            addWorldBox(quads, null, cam, centerX + side * (wid * 0.505f), bodyY - 0.04f, centerZ - 0.12f, 0.03f, 0.055f, len * 0.74f, trimCol, outlineColor = null)
+            addWorldBox(quads, null, cam, centerX + side * (wid * 0.515f), bodyY + 0.14f, centerZ + 0.08f, 0.04f, 0.045f, 0.16f, chromeCol, outlineColor = ink, outlineW = 1.0f, specular = true)
+            if (len > 3.6f && !prof.isCabOverVan && spec.bodyStyle != BodyStyle.CARGO_VAN_KABLUK) {
+                addWorldBox(quads, null, cam, centerX + side * (wid * 0.515f), bodyY + 0.14f, centerZ - 0.62f, 0.04f, 0.045f, 0.16f, chromeCol, outlineColor = ink, outlineW = 1.0f, specular = true)
+            }
+        }
+    }
 
     // Front fenders flanking open engine bay
-    val fenderW = 0.24f
+    val fenderW = 0.25f
     val fenderZ = bayFrontZ + bayLen * 0.5f
     for (side in floatArrayOf(-1f, 1f)) {
         addWorldBox(
             quads, null, cam,
             centerX + side * (wid * 0.5f - fenderW * 0.5f), bodyY, fenderZ,
             fenderW, bh, bayLen,
-            color = bodyCol, textureBrush = paintBrush, textureAlpha = paintBrushAlpha * 0.85f,
-            outlineColor = ink, specular = bodyGloss
+            color = bodyCol, texture = paintTex, textureAlpha = paintTexAlpha * 0.85f,
+            outlineColor = ink, outlineW = 1.9f, specular = bodyGloss
         )
     }
 
-    // 2. Sculpted Front Grille (customized for E34, Golf GTI, Volga, Gelik!)
+    // Sculpted Wheel-Arch Fender Flares above all 4 wheels!
+    val wheelZ = floatArrayOf(centerZ + len * 0.32f, centerZ - len * 0.31f)
+    if (!isXray) {
+        val archCol = lerpColor3D(bodyCol, Color(0xFF1F2532), 0.38f)
+        for (wz in wheelZ) {
+            for (side in floatArrayOf(-1f, 1f)) {
+                addWorldBox(quads, null, cam, centerX + side * (wid * 0.51f), carBaseY + 0.18f, wz, 0.08f, 0.09f, prof.wheelRadius * 2.15f, archCol, outlineColor = ink, outlineW = 1.2f)
+            }
+        }
+    }
+
+    // 2. Sculpted Front Grille (customized for E34, Golf GTI, Volga, Gelik, JDM!)
     val grilleCol = when (spec.bodyStyle) {
         BodyStyle.LONG_VOLGA -> Color(0xFFDDE6F2)
         BodyStyle.EURO_HATCH -> Color(0xFF1F242E)
@@ -156,19 +180,16 @@ fun buildSculptedProjectCar3D(
         color = grilleCol, outlineColor = ink, specular = spec.bodyStyle == BodyStyle.LONG_VOLGA
     )
     if (spec.bodyStyle == BodyStyle.SPORT_SEDAN_E34) {
-        // Iconic Twin Kidney Grilles!
         for (s in floatArrayOf(-0.14f, 0.14f)) {
-            addWorldBox(quads, null, cam, centerX + s, bodyY + 0.02f, centerZ + len * 0.5f + 0.01f, 0.20f, 0.28f, 0.04f, Color(0xFF141822).copy(alpha = extAlpha), outlineColor = Color(0xFFDCE6F4), outlineW = 2.2f)
+            addWorldBox(quads, null, cam, centerX + s, bodyY + 0.02f, centerZ + len * 0.5f + 0.01f, 0.20f, 0.28f, 0.04f, Color(0xFF141822).copy(alpha = extAlpha), outlineColor = Color(0xFFDCE6F4), outlineW = 2.0f)
         }
     } else if (spec.bodyStyle == BodyStyle.EURO_HATCH) {
-        // Red GTI grille surround!
-        addWorldBox(quads, null, cam, centerX, bodyY + 0.04f, centerZ + len * 0.5f + 0.01f, wid * 0.68f, 0.26f, 0.03f, Color(0xFF1D222D).copy(alpha = extAlpha), outlineColor = Color(0xFFFF384D), outlineW = 2.6f)
+        addWorldBox(quads, null, cam, centerX, bodyY + 0.04f, centerZ + len * 0.5f + 0.01f, wid * 0.68f, 0.26f, 0.03f, Color(0xFF1D222D).copy(alpha = extAlpha), outlineColor = Color(0xFFFF384D), outlineW = 2.4f)
     } else if (spec.bodyStyle == BodyStyle.JDM_COUPE) {
-        // Big Shiny Front-Mount Intercooler!
-        addWorldBox(quads, null, cam, centerX, carBaseY + 0.16f, centerZ + len * 0.5f + 0.02f, wid * 0.56f, 0.24f, 0.08f, Color(0xFFD7E4F2).copy(alpha = extAlpha), textureBrush = tex.carbonEngineBrush, textureAlpha = 0.5f, outlineColor = ink, specular = true)
+        addWorldBox(quads, null, cam, centerX, carBaseY + 0.16f, centerZ + len * 0.5f + 0.02f, wid * 0.56f, 0.24f, 0.08f, Color(0xFFD7E4F2).copy(alpha = extAlpha), texture = tex.carbonEngine, textureAlpha = 0.55f, outlineColor = ink, specular = true)
     }
 
-    // 3. Sculpted Tapered Cabin Greenhouse (using addWorldTrapezoid for true sloped silhouettes!)
+    // 3. Sculpted Tapered Cabin Greenhouse + Front, Side AND Rear Windows!
     val cabBaseY = carBaseY + bh
     addWorldTrapezoid(
         quads = quads, hits = hits, cam = cam,
@@ -181,19 +202,19 @@ fun buildSculptedProjectCar3D(
         topFrontZ = prof.cabTopFrontZ,
         topBackZ = prof.cabTopBackZ,
         color = bodyCol,
-        textureBrush = paintBrush,
-        textureAlpha = paintBrushAlpha * 0.7f,
-        outlineColor = ink, outlineW = 2.5f,
+        texture = paintTex,
+        textureAlpha = paintTexAlpha * 0.7f,
+        outlineColor = ink, outlineW = 2.0f,
         target = FocusedTarget.CarPart(PartType.BODY_RUST_PANELS, "Кузов и крыша", "Обработать кузов"),
         specular = bodyGloss
     )
 
-    // Sloped Windshield Glass!
     val winPart = partMap[PartType.WINDSHIELD_TRIM]
     if (winPart?.installed != false) {
         val glassCol = (if (tuning.hasTintedGlass) Color(0xFF151C2B) else Color(0xFF8BE2FA)).copy(alpha = if (isXray) 0.16f else 0.88f)
         val winBottomW = wid * 0.78f
         val winTopW = wid * (prof.cabTopWFactor - 0.10f)
+        // Front Sloped Windshield
         addWorldQuad(
             quads, hits, cam,
             Vec3(centerX - winBottomW * 0.5f, cabBaseY + 0.06f, centerZ + prof.cabBaseFrontZ + 0.02f),
@@ -201,11 +222,25 @@ fun buildSculptedProjectCar3D(
             Vec3(centerX + winTopW * 0.5f, cabBaseY + prof.cabH - 0.06f, centerZ + prof.cabTopFrontZ + 0.02f),
             Vec3(centerX - winTopW * 0.5f, cabBaseY + prof.cabH - 0.06f, centerZ + prof.cabTopFrontZ + 0.02f),
             baseColor = glassCol,
-            outlineColor = ink, outlineW = 2.2f,
+            outlineColor = ink, outlineW = 1.9f,
             target = FocusedTarget.CarPart(PartType.WINDSHIELD_TRIM, "Лобовое стекло", "Снять / заменить"),
             doubleSided = true,
             specular = true
         )
+        // Rear Sloped Window Glass (makes 360° walk-around look crisp!)
+        if (spec.bodyStyle != BodyStyle.CARGO_VAN_KABLUK) {
+            addWorldQuad(
+                quads, null, cam,
+                Vec3(centerX + winBottomW * 0.48f, cabBaseY + 0.08f, centerZ + prof.cabBaseBackZ - 0.02f),
+                Vec3(centerX - winBottomW * 0.48f, cabBaseY + 0.08f, centerZ + prof.cabBaseBackZ - 0.02f),
+                Vec3(centerX - winTopW * 0.48f, cabBaseY + prof.cabH - 0.07f, centerZ + prof.cabTopBackZ - 0.02f),
+                Vec3(centerX + winTopW * 0.48f, cabBaseY + prof.cabH - 0.07f, centerZ + prof.cabTopBackZ - 0.02f),
+                baseColor = glassCol,
+                outlineColor = ink, outlineW = 1.7f,
+                doubleSided = true,
+                specular = true
+            )
+        }
         // Side Windows on both sides of cabin!
         for (side in floatArrayOf(-1f, 1f)) {
             val sxBot = centerX + side * (wid * 0.455f)
@@ -217,7 +252,7 @@ fun buildSculptedProjectCar3D(
                 Vec3(sxTop, cabBaseY + prof.cabH - 0.08f, centerZ + prof.cabTopBackZ + 0.08f),
                 Vec3(sxTop, cabBaseY + prof.cabH - 0.08f, centerZ + prof.cabTopFrontZ - 0.08f),
                 baseColor = glassCol,
-                outlineColor = ink, outlineW = 1.6f,
+                outlineColor = ink, outlineW = 1.5f,
                 doubleSided = true,
                 specular = true
             )
@@ -227,14 +262,12 @@ fun buildSculptedProjectCar3D(
     // 4. SIGNATURE SILHOUETTE PROPS BY BODY STYLE!
     when (spec.bodyStyle) {
         BodyStyle.REAR_BOX_PYRIK -> {
-            // Iconic ZAZ-968 "Уши" (side air intake scoops!)
             for (side in floatArrayOf(-1f, 1f)) {
                 addWorldBox(quads, null, cam, centerX + side * (wid * 0.53f), bodyY + 0.08f, centerZ - len * 0.25f, 0.14f, 0.24f, 0.42f, bodyCol, outlineColor = ink)
                 addWorldBox(quads, null, cam, centerX + side * (wid * 0.54f), bodyY + 0.08f, centerZ - len * 0.04f, 0.12f, 0.20f, 0.05f, Color(0xFF1A202C).copy(alpha = extAlpha), outlineColor = ink)
             }
         }
         BodyStyle.CARGO_VAN_KABLUK -> {
-            // Tall Iconic Rear Cargo Box ("Будка Пирожок")!
             val boxLen = len * 0.48f
             val boxZ = centerZ - len * 0.5f + boxLen * 0.5f + 0.04f
             addWorldBox(
@@ -242,45 +275,39 @@ fun buildSculptedProjectCar3D(
                 centerX, cabBaseY + 0.48f, boxZ,
                 wid * 0.96f, 0.98f, boxLen,
                 color = lerpColor3D(bodyCol, Color(0xFFECEFF6), 0.35f).copy(alpha = extAlpha),
-                textureBrush = tex.corrugatedGateBrush,
-                textureAlpha = 0.28f,
-                outlineColor = ink, outlineW = 2.6f,
+                texture = tex.corrugatedGate,
+                textureAlpha = 0.32f,
+                outlineColor = ink, outlineW = 2.2f,
                 target = FocusedTarget.CarPart(PartType.BODY_RUST_PANELS, "Фургон «Каблук»", "Обработать будку"),
                 specular = bodyGloss
             )
         }
         BodyStyle.PICKUP_TRUCK -> {
-            // Open Cargo Flatbed Walls + Chrome Rollbar!
             val bedLen = len * 0.42f
             val bedZ = centerZ - len * 0.5f + bedLen * 0.5f + 0.04f
             for (side in floatArrayOf(-1f, 1f)) {
                 addWorldBox(quads, null, cam, centerX + side * (wid * 0.44f), cabBaseY + 0.16f, bedZ, 0.14f, 0.30f, bedLen, bodyCol, outlineColor = ink)
             }
-            // Recessed dark truck bed floor
-            addWorldBox(quads, null, cam, centerX, cabBaseY + 0.03f, bedZ, wid * 0.78f, 0.06f, bedLen - 0.12f, Color(0xFF28303E).copy(alpha = extAlpha), textureBrush = tex.diamondPlateBrush, textureAlpha = 0.55f, outlineColor = ink)
-            // Chrome rollbar arch behind cab
+            addWorldBox(quads, null, cam, centerX, cabBaseY + 0.03f, bedZ, wid * 0.78f, 0.06f, bedLen - 0.12f, Color(0xFF28303E).copy(alpha = extAlpha), texture = tex.diamondPlate, textureAlpha = 0.55f, outlineColor = ink)
             addWorldBox(quads, null, cam, centerX, cabBaseY + prof.cabH - 0.05f, centerZ - 0.42f, wid * 0.78f, 0.09f, 0.09f, Color(0xFFE4EEF8).copy(alpha = extAlpha), outlineColor = ink, specular = true)
             for (side in floatArrayOf(-1f, 1f)) {
                 addWorldBox(quads, null, cam, centerX + side * (wid * 0.38f), cabBaseY + prof.cabH * 0.5f, centerZ - 0.42f, 0.09f, prof.cabH, 0.09f, Color(0xFFE4EEF8).copy(alpha = extAlpha), outlineColor = ink)
             }
         }
         BodyStyle.LIFTED_SUV -> {
-            // Niva Front Bullbar + Roof Expedition Rack!
             addWorldBox(quads, null, cam, centerX, carBaseY + 0.34f, centerZ + len * 0.5f + 0.18f, wid * 0.72f, 0.34f, 0.08f, Color(0xFF232934).copy(alpha = extAlpha), outlineColor = ink)
             addWorldBox(quads, null, cam, centerX, cabBaseY + prof.cabH + 0.09f, centerZ - 0.52f, wid * 0.72f, 0.09f, 1.35f, Color(0xFF2B3444).copy(alpha = extAlpha), outlineColor = ink)
         }
         BodyStyle.BREAD_VAN_BUHANKA -> {
-            // Expedition Roof Rack + Rear Mounted Spare Tire!
             addWorldBox(quads, null, cam, centerX, cabBaseY + prof.cabH + 0.08f, centerZ - 0.10f, wid * 0.80f, 0.10f, 2.45f, Color(0xFF2B3444).copy(alpha = extAlpha), outlineColor = ink)
             addWorldBox(quads, null, cam, centerX, bodyY + 0.18f, centerZ - len * 0.5f - 0.14f, 0.62f, 0.62f, 0.24f, Color(0xFF1E222B).copy(alpha = extAlpha), outlineColor = ink)
         }
         BodyStyle.LUXURY_G_WAGON -> {
-            // Signature Fender Top Turn Signals + Rear Spare Tire Cover + Dual Chrome Side Exhausts!
             for (side in floatArrayOf(-1f, 1f)) {
                 addWorldBox(quads, null, cam, centerX + side * (wid * 0.42f), cabBaseY + 0.06f, centerZ + len * 0.40f, 0.10f, 0.09f, 0.18f, Color(0xFFFFB020).copy(alpha = extAlpha), outlineColor = ink)
                 addWorldBox(quads, null, cam, centerX + side * (wid * 0.52f), carBaseY - 0.02f, centerZ - 0.45f, 0.10f, 0.09f, 0.55f, Color(0xFFE5EFFA).copy(alpha = extAlpha), outlineColor = ink, specular = true)
             }
-            addWorldBox(quads, null, cam, centerX, bodyY + 0.24f, centerZ - len * 0.5f - 0.15f, 0.72f, 0.72f, 0.26f, Color(0xFF232833).copy(alpha = extAlpha), outlineColor = Color(0xFFD8E4F2), outlineW = 2.4f, specular = true)
+            addWorldBox(quads, null, cam, centerX, bodyY + 0.24f, centerZ - len * 0.5f - 0.15f, 0.72f, 0.72f, 0.26f, Color(0xFF232833).copy(alpha = extAlpha), outlineColor = Color(0xFFD8E4F2), outlineW = 2.2f, specular = true)
         }
         else -> Unit
     }
@@ -290,9 +317,11 @@ fun buildSculptedProjectCar3D(
         addWorldBox(quads, null, cam, centerX + side * (wid * 0.55f), cabBaseY + 0.14f, centerZ + prof.cabBaseFrontZ - 0.08f, 0.14f, 0.11f, 0.16f, bodyCol, outlineColor = ink)
     }
 
-    // Rear Red Taillights + Russian White License Plate!
+    // Rear Bumper + Taillights + Amber Reverse/Signal Lenses + Russian White License Plates!
+    addWorldBox(quads, null, cam, centerX, carBaseY + 0.12f, centerZ - len * 0.5f - 0.08f, wid * 1.02f, 0.19f, 0.15f, Color(0xFFD4DCE8).copy(alpha = extAlpha), outlineColor = ink, specular = true)
     for (side in floatArrayOf(-1f, 1f)) {
-        addWorldBox(quads, null, cam, centerX + side * (wid * 0.34f), bodyY + 0.04f, centerZ - len * 0.5f - 0.02f, 0.30f, 0.18f, 0.06f, Color(0xFFE82B3E).copy(alpha = extAlpha), outlineColor = ink)
+        addWorldBox(quads, null, cam, centerX + side * (wid * 0.34f), bodyY + 0.04f, centerZ - len * 0.5f - 0.02f, 0.26f, 0.17f, 0.06f, Color(0xFFE82B3E).copy(alpha = extAlpha), outlineColor = ink)
+        addWorldBox(quads, null, cam, centerX + side * (wid * 0.45f), bodyY + 0.04f, centerZ - len * 0.5f - 0.02f, 0.09f, 0.17f, 0.06f, Color(0xFFFFB020).copy(alpha = extAlpha), outlineColor = ink)
     }
     addWorldBox(quads, null, cam, centerX, bodyY - 0.08f, centerZ - len * 0.5f - 0.02f, 0.48f, 0.14f, 0.04f, Color(0xFFF4F7FC).copy(alpha = extAlpha), outlineColor = ink)
     addWorldBox(quads, null, cam, centerX, carBaseY + 0.12f, centerZ + len * 0.5f + 0.19f, 0.48f, 0.13f, 0.04f, Color(0xFFF4F7FC).copy(alpha = extAlpha), outlineColor = ink)
@@ -323,13 +352,13 @@ fun buildSculptedProjectCar3D(
         quads, hits, cam,
         centerX, hoodMidY, hoodMidZ,
         wid - fenderW * 1.35f, 0.07f, if (hoodAngleDeg > 25f) hLen * 0.35f else hLen,
-        color = bodyCol, textureBrush = paintBrush, textureAlpha = paintBrushAlpha * 0.8f,
-        outlineColor = ink, outlineW = 2.4f,
+        color = bodyCol, texture = paintTex, textureAlpha = paintTexAlpha * 0.8f,
+        outlineColor = ink, outlineW = 2.0f,
         target = FocusedTarget.HoodLatch,
         specular = bodyGloss
     )
 
-    // Bumper & Headlights (with glowing light cones when engine runs!)
+    // Bumper + Bumper Over-riders + Headlights & Amber Blinkers!
     val bumperPart = partMap[PartType.FRONT_BUMPER]
     if (bumperPart?.installed != false) {
         val bCol = (if ((bumperPart?.condition ?: 100) < 60) Color(0xFF7B5747) else Color(0xFFDCE3EE)).copy(alpha = extAlpha)
@@ -341,6 +370,9 @@ fun buildSculptedProjectCar3D(
             target = FocusedTarget.CarPart(PartType.FRONT_BUMPER, "Передний бампер", "Открутить / заменить"),
             specular = (bumperPart?.condition ?: 100) >= 65
         )
+        for (side in floatArrayOf(-0.28f, 0.28f)) {
+            addWorldBox(quads, null, cam, centerX + side * wid, carBaseY + 0.16f, centerZ + len * 0.5f + 0.18f, 0.09f, 0.22f, 0.06f, Color(0xFF202530).copy(alpha = extAlpha), outlineColor = ink)
+        }
     }
     val hlPart = partMap[PartType.HEADLIGHTS]
     if (hlPart?.installed != false) {
@@ -352,13 +384,19 @@ fun buildSculptedProjectCar3D(
         for (side in floatArrayOf(-1f, 1f)) {
             addWorldBox(
                 quads, hits, cam,
-                centerX + side * (wid * 0.34f), bodyY + 0.05f, centerZ + len * 0.5f + 0.02f,
-                0.28f, 0.22f, 0.08f,
+                centerX + side * (wid * 0.33f), bodyY + 0.05f, centerZ + len * 0.5f + 0.02f,
+                0.26f, 0.22f, 0.08f,
                 color = hlCol, outlineColor = ink,
                 target = FocusedTarget.CarPart(PartType.HEADLIGHTS, "Фары", "Открутить / заменить"),
                 specular = state.engineRunning
             )
-            // Soft Headlight Floor Glow Beam when engine is running!
+            // Amber turn signal corner light
+            addWorldBox(
+                quads, null, cam,
+                centerX + side * (wid * 0.45f), bodyY + 0.05f, centerZ + len * 0.5f + 0.01f,
+                0.08f, 0.19f, 0.07f,
+                color = Color(0xFFFF9824).copy(alpha = extAlpha), outlineColor = ink
+            )
             if (state.engineRunning && !isXray) {
                 val bx = centerX + side * (wid * 0.34f)
                 val bz = centerZ + len * 0.5f + 0.15f
@@ -376,7 +414,7 @@ fun buildSculptedProjectCar3D(
         }
     }
 
-    // UNDERBODY: Rotted Floor Pan with VISIBLE DARK HOLES, Side Sills, Exhaust!
+    // UNDERBODY: Floor Pan with VISIBLE DARK HOLES, Side Sills, Exhaust Muffler!
     val floorCol = when (floorPart?.workStage ?: 0) {
         0 -> Color(0xFF6B3620)
         1 -> Color(0xFFA8B5C5)
@@ -388,16 +426,16 @@ fun buildSculptedProjectCar3D(
         centerX, carBaseY - 0.03f, centerZ - 0.15f,
         wid * 0.84f, 0.07f, len * 0.72f,
         color = floorCol,
-        textureBrush = if ((floorPart?.workStage ?: 0) == 0) tex.rustOverlayBrush else tex.diamondPlateBrush,
-        textureAlpha = 0.55f,
+        texture = if ((floorPart?.workStage ?: 0) == 0) tex.rustOverlay else tex.diamondPlate,
+        textureAlpha = 0.60f,
         outlineColor = ink,
         target = FocusedTarget.CarPart(PartType.FLOOR_PAN, "Днище кузова", "Вварить латки / антикор")
     )
     if ((floorPart?.workStage ?: 0) == 0 && floorHoles > 0.25f) {
         val holeCol = Color(0xFF0A0C12)
         val rustRim = Color(0xFFD94A1E)
-        addWorldBox(quads, hits, cam, centerX - 0.26f, carBaseY - 0.07f, centerZ + 0.12f, 0.38f, 0.02f, 0.48f, holeCol, outlineColor = rustRim, outlineW = 3f, target = FocusedTarget.CarPart(PartType.FLOOR_PAN, "Дыра в днище!", "Взять сварку и заварить!"))
-        addWorldBox(quads, hits, cam, centerX + 0.28f, carBaseY - 0.07f, centerZ - 0.45f, 0.36f, 0.02f, 0.52f, holeCol, outlineColor = rustRim, outlineW = 3f, target = FocusedTarget.CarPart(PartType.FLOOR_PAN, "Дыра в днище!", "Взять сварку и заварить!"))
+        addWorldBox(quads, hits, cam, centerX - 0.26f, carBaseY - 0.07f, centerZ + 0.12f, 0.38f, 0.02f, 0.48f, holeCol, outlineColor = rustRim, outlineW = 2.6f, target = FocusedTarget.CarPart(PartType.FLOOR_PAN, "Дыра в днище!", "Взять сварку и заварить!"))
+        addWorldBox(quads, hits, cam, centerX + 0.28f, carBaseY - 0.07f, centerZ - 0.45f, 0.36f, 0.02f, 0.52f, holeCol, outlineColor = rustRim, outlineW = 2.6f, target = FocusedTarget.CarPart(PartType.FLOOR_PAN, "Дыра в днище!", "Взять сварку и заварить!"))
     }
     val sillsCol = when (sillsPart?.workStage ?: 0) {
         0 -> Color(0xFF7B3B22)
@@ -420,18 +458,19 @@ fun buildSculptedProjectCar3D(
         addWorldBox(
             quads, hits, cam,
             centerX + 0.34f, carBaseY - 0.11f, centerZ - 0.45f,
-            if (tuning.hasSportExhaust) 0.15f else 0.10f, 0.10f, len * 0.68f,
+            if (tuning.hasSportExhaust) 0.14f else 0.10f, 0.10f, len * 0.68f,
             color = exCol, outlineColor = ink,
             target = FocusedTarget.CarPart(PartType.EXHAUST_SYSTEM, "Глушитель", "Открутить / заменить"),
             specular = tuning.hasSportExhaust
         )
+        // Rear Muffler Canister!
+        addWorldBox(quads, null, cam, centerX + 0.34f, carBaseY - 0.10f, centerZ - len * 0.42f, 0.24f, 0.18f, 0.46f, exCol, outlineColor = ink, specular = tuning.hasSportExhaust)
     }
 
-    // 5. TRUE OCTAGONAL 3D WHEELS + BRAKE DISCS + COIL SPRINGS!
+    // 5. SMOOTH 12-SEGMENT 5-SPOKE 3D WHEELS + BRAKE DISCS + COIL SPRINGS!
     val wheelPart = partMap[PartType.WHEELS_TIRES]
     val brakePart = partMap[PartType.BRAKE_DISCS]
     val suspPart = partMap[PartType.SUSPENSION_SPRINGS]
-    val wheelZ = floatArrayOf(centerZ + len * 0.32f, centerZ - len * 0.31f)
     val wheelXOff = wid * 0.50f + 0.05f
     val wheelY = prof.wheelRadius + liftHeight
     val rimColor = when (tuning.wheelStyle) {
@@ -459,7 +498,7 @@ fun buildSculptedProjectCar3D(
                     cz = wz,
                     width = tw,
                     outerRadius = prof.wheelRadius,
-                    rimRadius = prof.wheelRadius * 0.60f,
+                    rimRadius = prof.wheelRadius * 0.62f,
                     tireColor = Color(0xFF1F242D).copy(alpha = extAlpha),
                     rimColor = rimColor.copy(alpha = extAlpha),
                     outlineColor = ink,
@@ -470,12 +509,12 @@ fun buildSculptedProjectCar3D(
         }
     }
 
-    // 6. FULL 4-LAYER DEEP 3D ENGINE BAY (ALWAYS VISIBLE WHEN HOOD OPEN OR X-RAY SCANNER!)
+    // 6. DETAILED 4-LAYER DEEP 3D ENGINE BAY (ALWAYS VISIBLE WHEN HOOD OPEN OR X-RAY SCANNER!)
     if (hoodAngleDeg > 4f || isXray || car.liftRaised) {
         val engY = carBaseY + 0.24f
         val engZ = bayFrontZ + bayLen * 0.48f
 
-        addWorldBox(quads, null, cam, centerX, engY - 0.06f, engZ, 0.48f, 0.26f, 0.78f, Color(0xFF475061), textureBrush = tex.carbonEngineBrush, textureAlpha = 0.5f, outlineColor = ink)
+        addWorldBox(quads, null, cam, centerX, engY - 0.06f, engZ, 0.48f, 0.26f, 0.78f, Color(0xFF475061), texture = tex.carbonEngine, textureAlpha = 0.55f, outlineColor = ink)
 
         addSculptedEnginePart3D(quads, hits, cam, PartType.CRANKSHAFT_BEARINGS, centerX, engY - 0.15f, engZ, 0.18f, 0.14f, 0.72f, Color(0xFFD0DAEB), state, partMap)
         val pZ = floatArrayOf(-0.24f, -0.08f, 0.08f, 0.24f)
@@ -488,16 +527,25 @@ fun buildSculptedProjectCar3D(
         addSculptedEnginePart3D(quads, hits, cam, PartType.CYLINDER_HEAD, centerX, engY + 0.22f, engZ, 0.46f, 0.14f, 0.74f, Color(0xFFC2CDE0), state, partMap)
         addSculptedEnginePart3D(quads, hits, cam, PartType.CAMSHAFT, centerX, engY + 0.31f, engZ, 0.12f, 0.10f, 0.68f, Color(0xFFF0BE4A), state, partMap)
         addSculptedEnginePart3D(quads, hits, cam, PartType.VALVE_COVER, centerX, engY + 0.37f, engZ, 0.42f, 0.11f, 0.70f, Color(0xFFE84858), state, partMap)
+        // Classic round Soviet Carburetor Air-Filter Pan on top when Valve Cover is installed!
+        if (partMap[PartType.VALVE_COVER]?.installed == true && !isXray) {
+            addWorldCylinderY(quads, null, cam, centerX - 0.02f, engY + 0.42f, engZ - 0.06f, 0.19f, 0.09f, segments = 10, color = Color(0xFF396BB5), outlineColor = ink, specular = true)
+        }
         for (i in 0..3) {
             addSculptedEnginePart3D(quads, hits, cam, PartType.SPARK_PLUGS, centerX + 0.28f, engY + 0.34f, engZ - 0.22f + i * 0.15f, 0.06f, 0.15f, 0.06f, Color.White, state, partMap, brokenCol = Color(0xFF7B5742))
         }
         addSculptedEnginePart3D(quads, hits, cam, PartType.RADIATOR, centerX, engY + 0.11f, centerZ + len * 0.5f - 0.22f, 0.94f, 0.40f, 0.11f, Color(0xFF45ADEF), state, partMap)
         addSculptedEnginePart3D(quads, hits, cam, PartType.BATTERY, centerX - 0.46f, engY + 0.16f, engZ + 0.14f, 0.28f, 0.24f, 0.24f, Color(0xFF283142), state, partMap)
+        // Battery Red (+) and Blue (-) terminal caps!
+        if (partMap[PartType.BATTERY]?.installed == true && !isXray) {
+            addWorldBox(quads, null, cam, centerX - 0.52f, engY + 0.30f, engZ + 0.19f, 0.05f, 0.05f, 0.05f, Color(0xFFFF384D), outlineColor = ink)
+            addWorldBox(quads, null, cam, centerX - 0.40f, engY + 0.30f, engZ + 0.19f, 0.05f, 0.05f, 0.05f, Color(0xFF38A3F1), outlineColor = ink)
+        }
         addSculptedEnginePart3D(quads, hits, cam, PartType.ALTERNATOR, centerX + 0.37f, engY + 0.15f, engZ + 0.24f, 0.20f, 0.20f, 0.20f, Color(0xFFC9D5E6), state, partMap)
         addSculptedEnginePart3D(quads, hits, cam, PartType.DRIVE_BELT, centerX + 0.16f, engY + 0.18f, engZ + 0.40f, 0.42f, 0.22f, 0.05f, Color(0xFF252A34), state, partMap, brokenCol = Color(0xFF9E5A2E))
         addSculptedEnginePart3D(quads, hits, cam, PartType.STARTER, centerX - 0.35f, engY + 0.02f, engZ - 0.14f, 0.16f, 0.16f, 0.28f, Color(0xFF93A2B8), state, partMap)
         if (tuning.hasTurboKit) {
-            addWorldBox(quads, null, cam, centerX - 0.32f, engY + 0.32f, engZ - 0.10f, 0.24f, 0.24f, 0.22f, Color(0xFFA66BFF), outlineColor = ink, specular = true)
+            addWorldCylinderY(quads, null, cam, centerX - 0.32f, engY + 0.22f, engZ - 0.10f, 0.13f, 0.20f, segments = 8, color = Color(0xFFA66BFF), outlineColor = ink, specular = true)
         }
     }
 }
@@ -530,7 +578,7 @@ private fun addSculptedEnginePart3D(
         tx, ty, tz, sx, sy, sz,
         color = col,
         outlineColor = if (sel || xrayDefect) Color(0xFFFFD15C) else Color(0xFF141822),
-        outlineW = if (sel || xrayDefect) 3.2f else 2.0f,
+        outlineW = if (sel || xrayDefect) 3.0f else 1.8f,
         target = FocusedTarget.CarPart(type, type.displayName, "Слой ${type.layer} • ${part.condition}%"),
         isXrayOverlay = xrayDefect,
         specular = !broken

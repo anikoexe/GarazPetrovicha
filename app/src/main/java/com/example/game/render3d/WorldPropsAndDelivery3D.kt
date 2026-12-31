@@ -48,8 +48,8 @@ fun buildPropertyEquipment3D(
 
     // 3. Dyno Stand 4x4 Rollers recessed into Bay #1 floor!
     if (GarageEquipmentType.DYNO_STAND.name in eq) {
-        addWorldBox(quads, null, cam, -1.75f, 0.04f, -1.55f, 2.1f, 0.06f, 0.52f, Color(0xFFE64848), textureBrush = tex.diamondPlateBrush, textureAlpha = 0.5f, outlineColor = ink)
-        addWorldBox(quads, null, cam, -1.75f, 0.04f, 0.85f, 2.1f, 0.06f, 0.52f, Color(0xFFE64848), textureBrush = tex.diamondPlateBrush, textureAlpha = 0.5f, outlineColor = ink)
+        addWorldBox(quads, null, cam, -1.75f, 0.04f, -1.55f, 2.1f, 0.06f, 0.52f, Color(0xFFE64848), texture = tex.diamondPlate, textureAlpha = 0.55f, outlineColor = ink)
+        addWorldBox(quads, null, cam, -1.75f, 0.04f, 0.85f, 2.1f, 0.06f, 0.52f, Color(0xFFE64848), texture = tex.diamondPlate, textureAlpha = 0.55f, outlineColor = ink)
     }
 
     // 4. Tire Changer Machine near right wall!
@@ -72,9 +72,9 @@ fun buildPropertyEquipment3D(
     // 6. Second Twin Copper Still Column when Mega Still installed!
     if (GarageEquipmentType.MEGA_STILL.name in eq) {
         val sx = 4.90f; val sz = -3.65f
-        addWorldBox(quads, hits, cam, sx, 0.62f, sz, 0.82f, 1.18f, 0.82f, Color(0xFFE8813A), outlineColor = ink, target = FocusedTarget.MoonshineStill, specular = true)
+        addWorldCylinderY(quads, hits, cam, sx, 0.02f, sz, 0.42f, 1.18f, segments = 10, color = Color(0xFFE8813A), outlineColor = ink, target = FocusedTarget.MoonshineStill, specular = true)
         val glow = 0.7f + 0.3f * sin(animTime * 5f)
-        addWorldBox(quads, null, cam, sx, 1.38f, sz, 0.44f, 0.36f, 0.44f, Color(0xFF2CE8B3).copy(alpha = glow), outlineColor = ink)
+        addWorldCylinderY(quads, null, cam, sx, 1.20f, sz, 0.24f, 0.36f, segments = 8, color = Color(0xFF2CE8B3).copy(alpha = glow), outlineColor = ink)
     }
 }
 
@@ -208,8 +208,8 @@ fun buildPartsDelivery3D(
             tx = cx, ty = 0.34f, tz = cz,
             sx = 0.72f * pulse, sy = 0.62f * pulse, sz = 0.72f * pulse,
             color = Color(0xFFDDA252),
-            textureBrush = tex.woodBenchBrush,
-            textureAlpha = 0.65f,
+            texture = tex.woodBench,
+            textureAlpha = 0.68f,
             outlineColor = Color(0xFF46FF96),
             outlineW = 3.2f,
             target = crateTarget,

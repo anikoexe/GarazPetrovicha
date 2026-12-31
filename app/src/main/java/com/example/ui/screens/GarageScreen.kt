@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Construction
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.FormatPaint
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Handyman
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Key
@@ -90,6 +91,7 @@ import com.example.game.viewmodel.GameViewModel
 import com.example.game.viewmodel.GarageUiState
 import com.example.game.viewmodel.formatRubles
 import com.example.ui.components.AcousticOscilloscopeBar
+import com.example.ui.components.ActiveHazardAlertBanner
 import com.example.ui.components.GrandpaSpeechOverlay
 import com.example.ui.components.JuicyCartoonButton
 import com.example.ui.theme.CashGreen
@@ -141,6 +143,8 @@ fun GarageScreen(
                 propertySpec = propSpec,
                 hiredWorkers = career.empire.workers,
                 activeDelivery = ui.activeDelivery,
+                activeHazard = ui.activeHazard,
+                worldCallout = ui.worldCallout,
                 graphics = career.empire.graphics,
                 teleportRequest = ui.teleportRequest
             ),
@@ -151,7 +155,7 @@ fun GarageScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // 2. PORTRAIT TOP HUD (Menu + Settings + Rubles/Income + Quick-Walk Strip + Tutorial + Grandpa Bubble)
+        // 2. PORTRAIT TOP HUD (Menu + Settings + Rubles/Income + Combo + Quick-Walk Strip + Hazard + Tutorial + Grandpa Bubble)
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -162,6 +166,7 @@ fun GarageScreen(
                 rubles = career.rubles,
                 incomePerMin = incomePerMin,
                 propertyName = propSpec.name,
+                comboCount = ui.comboCount,
                 showFps = career.empire.graphics.showFpsCounter,
                 fps = ui.currentFps,
                 onOpenMenu = { viewModel.openMainMenu() },
@@ -214,6 +219,15 @@ fun GarageScreen(
                 ) { viewModel.walkTo(WalkWaypoint.CUSTOMER_BAY) }
                 QuickWalkChip("Дед", Icons.Filled.LocalFireDepartment, VaporMint) { viewModel.walkTo(WalkWaypoint.GRANDPA) }
                 QuickWalkChip("Верстак", Icons.Filled.Handyman, TuningViolet) { viewModel.walkTo(WalkWaypoint.WORKBENCH) }
+            }
+
+            // Dynamic Garage Interference / Hazard Alert Banner!
+            if (ui.activeHazard != null && !ui.showMainMenu) {
+                ActiveHazardAlertBanner(
+                    hazard = ui.activeHazard,
+                    onFixTap = { viewModel.workOnActiveHazard() },
+                    onGoTo3D = { viewModel.walkToActiveHazard() }
+                )
             }
 
             // Interactive Tutorial Banner (compact, dismissible/skippable!)
@@ -340,7 +354,11 @@ fun GarageScreen(
                             running = ui.engineRunning,
                             rpm = ui.engineRpm
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Text("ГАЗ", style = MaterialTheme.typography.labelSmall, color = LampAmber)
                             Slider(
                                 value = ui.engineRpm,
@@ -353,6 +371,23 @@ fun GarageScreen(
                                 ),
                                 modifier = Modifier.weight(1f).height(26.dp)
                             )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = TuningViolet,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { viewModel.launchEngineTunerMiniGame() }
+                                    .testTag("btn_engine_tuner")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Filled.GraphicEq, contentDescription = "Настройка волны", tint = Color.White, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("Волна", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black, fontSize = 10.sp), color = Color.White)
+                                }
+                            }
                         }
                     }
                 }
@@ -422,6 +457,7 @@ private fun PortraitTopBar(
     rubles: Int,
     incomePerMin: Int,
     propertyName: String,
+    comboCount: Int,
     showFps: Boolean,
     fps: Int,
     onOpenMenu: () -> Unit,
@@ -438,8 +474,8 @@ private fun PortraitTopBar(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = GarageNight.copy(alpha = 0.86f),
-                border = BorderStroke(1.5.dp, LampAmber.copy(alpha = 0.7f))
+                color = GarageNight.copy(alpha = 0.88f),
+                border = BorderStroke(1.5.dp, LampAmber.copy(alpha = 0.75f))
             ) {
                 IconButton(
                     onClick = onOpenMenu,
@@ -451,8 +487,8 @@ private fun PortraitTopBar(
 
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = GarageNight.copy(alpha = 0.88f),
-                border = BorderStroke(1.5.dp, CashGreen.copy(alpha = 0.75f))
+                color = GarageNight.copy(alpha = 0.90f),
+                border = BorderStroke(1.5.dp, CashGreen.copy(alpha = 0.78f))
             ) {
                 Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
                     Text(
@@ -471,8 +507,27 @@ private fun PortraitTopBar(
             }
         }
 
-        // Right: Optional FPS counter + Graphics Settings Button
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Right: Combo Streak Badge + Optional FPS counter + Graphics Settings Button
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (comboCount >= 2) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = LampAmber,
+                    border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.7f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.LocalFireDepartment, contentDescription = null, tint = GarageNight, modifier = Modifier.size(13.dp))
+                        Text(
+                            text = "×$comboCount",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black),
+                            color = GarageNight
+                        )
+                    }
+                }
+            }
             if (showFps) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -489,8 +544,8 @@ private fun PortraitTopBar(
             }
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = GarageNight.copy(alpha = 0.86f),
-                border = BorderStroke(1.5.dp, MarketBlue.copy(alpha = 0.7f))
+                color = GarageNight.copy(alpha = 0.88f),
+                border = BorderStroke(1.5.dp, MarketBlue.copy(alpha = 0.75f))
             ) {
                 IconButton(
                     onClick = onOpenSettings,
@@ -585,6 +640,8 @@ private fun ContextReticleActionBar(
     onInteract: () -> Unit
 ) {
     val accent = when (target) {
+        is FocusedTarget.FuseBox -> LampAmber
+        is FocusedTarget.OilSpill -> CopperOrange
         is FocusedTarget.DeliveryCrate -> CashGreen
         is FocusedTarget.CustomerHotspot -> CashGreen
         is FocusedTarget.HiredWorkerNpc -> VaporMint
@@ -597,6 +654,8 @@ private fun ContextReticleActionBar(
         is FocusedTarget.CarPart -> if (equippedTool == EquippedTool.SCANNER) VaporMint else LampAmber
     }
     val actionLabel = when (target) {
+        is FocusedTarget.FuseBox -> "ЩИТОК: Переключить автомат света!"
+        is FocusedTarget.OilSpill -> "МАСЛО: Засыпать лужу опилками!"
         is FocusedTarget.DeliveryCrate -> "ЗАБРАТЬ: ${target.title}"
         is FocusedTarget.CustomerHotspot -> "РАБОТАТЬ: ${target.actionHint}"
         is FocusedTarget.CarPart -> when {
@@ -757,8 +816,10 @@ private fun PartInspectorBottomSheet(
                     blocker = viewModel.findBlockerPart(car, selectedState.partType),
                     warehouseMatch = matchingWarehouseItem,
                     discountMult = career.partDiscountMultiplier(),
+                    miniGamesEnabled = career.empire.graphics.miniGamesEnabled,
                     onAdvanceSurface = { viewModel.advanceSurfaceWork(selectedState.partType) },
                     onUnbolt = { viewModel.unboltOrRemovePart(selectedState.partType) },
+                    onLaunchMiniGame = { viewModel.launchRepairMiniGame(selectedState.partType) },
                     onInstallFromWarehouse = { item -> viewModel.installPartFromWarehouse(selectedState.partType, item.id) },
                     onInstallNew = { viewModel.buyAndInstallPart(selectedState.partType, true) },
                     onInstallUsed = { viewModel.buyAndInstallPart(selectedState.partType, false) },
@@ -832,8 +893,10 @@ private fun SelectedPartActionCard(
     blocker: PartType?,
     warehouseMatch: InventoryPartItem?,
     discountMult: Float,
+    miniGamesEnabled: Boolean,
     onAdvanceSurface: () -> Unit,
     onUnbolt: () -> Unit,
+    onLaunchMiniGame: () -> Unit,
     onInstallFromWarehouse: (InventoryPartItem) -> Unit,
     onInstallNew: () -> Unit,
     onInstallUsed: () -> Unit,
@@ -892,7 +955,7 @@ private fun SelectedPartActionCard(
                         lipColor = if (part.workStage >= 3) CashGreenDark else CopperOrangeDark,
                         contentColor = if (part.workStage >= 3) GarageNight else InkCream,
                         enabled = part.workStage < 3,
-                        onClick = onAdvanceSurface,
+                        onClick = if (miniGamesEnabled) onLaunchMiniGame else onAdvanceSurface,
                         testTag = "btn_surface_work",
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -905,15 +968,28 @@ private fun SelectedPartActionCard(
                     }
                 }
                 part.installed -> {
-                    JuicyCartoonButton(
-                        text = "Открутить болты (${part.boltsTightened}/${type.maxBolts})",
-                        icon = Icons.Filled.Build,
-                        containerColor = LampAmber,
-                        lipColor = LampAmberDark,
-                        onClick = onUnbolt,
-                        testTag = "btn_unbolt_part",
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        JuicyCartoonButton(
+                            text = "Болты (${part.boltsTightened}/${type.maxBolts})",
+                            icon = Icons.Filled.Build,
+                            containerColor = LampAmber,
+                            lipColor = LampAmberDark,
+                            onClick = onUnbolt,
+                            testTag = "btn_unbolt_part",
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (miniGamesEnabled) {
+                            JuicyCartoonButton(
+                                text = "Снять комбо (+₽)",
+                                icon = Icons.Filled.AutoAwesome,
+                                containerColor = VaporMint,
+                                lipColor = VaporMintDark,
+                                onClick = onLaunchMiniGame,
+                                testTag = "btn_minigame_unbolt",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
                 else -> {
                     if (warehouseMatch != null) {

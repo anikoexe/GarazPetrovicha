@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.game.viewmodel.GameViewModel
 import com.example.ui.components.DopamineParticleOverlay
+import com.example.ui.components.RepairMiniGameOverlayDialog
 import com.example.ui.screens.BusinessEmpireOverlay
 import com.example.ui.screens.GarageScreen
 import com.example.ui.screens.GraphicsSettingsDialog
@@ -52,7 +53,8 @@ fun GarazhUDedaApp(
     val ui by viewModel.ui.collectAsStateWithLifecycle()
 
     val anyOverlayOpen = ui.showTachkitoPhone || ui.showWorkbenchOverlay || ui.showPartSheet ||
-        ui.showBusinessEmpire || ui.showPartsMarket || ui.showGraphicsSettings || ui.showToastCelebration
+        ui.showBusinessEmpire || ui.showPartsMarket || ui.showGraphicsSettings || ui.showToastCelebration ||
+        ui.activeMiniGame != null
     BackHandler(enabled = anyOverlayOpen || !ui.showMainMenu) {
         if (anyOverlayOpen) {
             viewModel.closeAllOverlays()
@@ -169,6 +171,19 @@ fun GarazhUDedaApp(
                 quote = ui.toastQuote,
                 onClink = { viewModel.clinkGlassesWithGrandpa() },
                 onClose = { viewModel.closeToastCelebration() }
+            )
+        }
+
+        // Tactile Skill-Based Repair & Engine Wave Mini-Game Dialog!
+        val activeMg = ui.activeMiniGame
+        if (activeMg != null) {
+            RepairMiniGameOverlayDialog(
+                miniGame = activeMg,
+                comboCount = ui.comboCount,
+                onResultTap = { perfect -> viewModel.onMiniGameTap(perfect) },
+                onClearSeizedJam = { viewModel.clearMiniGameSeizedJam() },
+                onTunerLocked = { viewModel.completeEngineTunerMiniGame() },
+                onDismiss = { viewModel.dismissMiniGame() }
             )
         }
     }

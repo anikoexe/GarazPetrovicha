@@ -345,6 +345,11 @@ fun GraphicsSettingsDialog(
                 }
 
                 SettingSwitchRow(
+                    label = "AGSL Шейдеры, лучи света и штриховка",
+                    checked = settings.shadersEnabled,
+                    onCheckedChange = { v -> onUpdate { it.copy(shadersEnabled = v) } }
+                )
+                SettingSwitchRow(
                     label = "Текстуры стен, пола и ржавчины",
                     checked = settings.texturesEnabled,
                     onCheckedChange = { v -> onUpdate { it.copy(texturesEnabled = v) } }
@@ -363,6 +368,16 @@ fun GraphicsSettingsDialog(
                     label = "Искры, сварка и пар (частицы)",
                     checked = settings.particlesEnabled,
                     onCheckedChange = { v -> onUpdate { it.copy(particlesEnabled = v) } }
+                )
+                SettingSwitchRow(
+                    label = "Помехи и события в гараже (щиток, масло, пар)",
+                    checked = settings.hazardsEnabled,
+                    onCheckedChange = { v -> onUpdate { it.copy(hazardsEnabled = v) } }
+                )
+                SettingSwitchRow(
+                    label = "Интерактивные мини-игры ремонта (+комбо)",
+                    checked = settings.miniGamesEnabled,
+                    onCheckedChange = { v -> onUpdate { it.copy(miniGamesEnabled = v) } }
                 )
                 SettingSwitchRow(
                     label = "Счётчик FPS на экране",

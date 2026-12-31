@@ -23,21 +23,57 @@ object GameCatalog {
             requiredRep = 0,
             bodyStyle = BodyStyle.REAR_BOX_PYRIK,
             defaultYearRange = 1978..1986,
-            baseBuyPrice = 24000,
+            baseBuyPrice = 22000,
             baseRestoredValue = 78000,
-            defaultBodyColorHex = 0xFF4CA8B8
+            defaultBodyColorHex = 0xFF4CA8B8,
+            engineSpec = "1.2 V4 Воздушник",
+            horsepower = 45,
+            driveType = "Задний"
+        ),
+        CarModelSpec(
+            id = "oka_1111",
+            name = "Ока «Бешеная Табуретка»",
+            subtitle = "Микро-капсула на 2 цилиндра",
+            tier = 1,
+            requiredRep = 0,
+            bodyStyle = BodyStyle.MICRO_HATCH,
+            defaultYearRange = 1993..2004,
+            baseBuyPrice = 26000,
+            baseRestoredValue = 89000,
+            defaultBodyColorHex = 0xFFE8B422,
+            engineSpec = "0.75 Карб (2 цил.)",
+            horsepower = 33,
+            driveType = "Передний"
         ),
         CarModelSpec(
             id = "kopeyka_2101",
             name = "Копейка 2101",
-            subtitle = "Нестареющая классика",
+            subtitle = "Нестареющая классика в хроме",
             tier = 1,
             requiredRep = 0,
             bodyStyle = BodyStyle.CLASSIC_SEDAN,
             defaultYearRange = 1974..1984,
             baseBuyPrice = 34000,
-            baseRestoredValue = 112000,
-            defaultBodyColorHex = 0xFFD94A38
+            baseRestoredValue = 115000,
+            defaultBodyColorHex = 0xFFD94A38,
+            engineSpec = "1.2 Карб Р4",
+            horsepower = 64,
+            driveType = "Задний"
+        ),
+        CarModelSpec(
+            id = "iz_kabluk",
+            name = "ИЖ «Каблук» Пирожок",
+            subtitle = "Легендарный фургон-работяга",
+            tier = 1,
+            requiredRep = 10,
+            bodyStyle = BodyStyle.CARGO_VAN_KABLUK,
+            defaultYearRange = 1986..1997,
+            baseBuyPrice = 42000,
+            baseRestoredValue = 142000,
+            defaultBodyColorHex = 0xFFE68438,
+            engineSpec = "1.5 УЗАМ Карб",
+            horsepower = 75,
+            driveType = "Задний"
         ),
         CarModelSpec(
             id = "devyatka_2109",
@@ -48,80 +84,176 @@ object GameCatalog {
             bodyStyle = BodyStyle.WEDGE_HATCH,
             defaultYearRange = 1989..1998,
             baseBuyPrice = 52000,
-            baseRestoredValue = 165000,
-            defaultBodyColorHex = 0xFF7B3F6E
+            baseRestoredValue = 168000,
+            defaultBodyColorHex = 0xFF7B3F6E,
+            engineSpec = "1.5 Инжектор 8V",
+            horsepower = 78,
+            driveType = "Передний"
+        ),
+        CarModelSpec(
+            id = "uaz_buhanka",
+            name = "УАЗ «Буханка» 4×4",
+            subtitle = "Вечный вездеход-экспедиционник",
+            tier = 2,
+            requiredRep = 25,
+            bodyStyle = BodyStyle.BREAD_VAN_BUHANKA,
+            defaultYearRange = 1988..2006,
+            baseBuyPrice = 74000,
+            baseRestoredValue = 228000,
+            defaultBodyColorHex = 0xFF5D7A58,
+            engineSpec = "2.7 ЗМЗ 4×4",
+            horsepower = 112,
+            driveType = "Полный 4×4"
         ),
         CarModelSpec(
             id = "niva_taiga",
             name = "Нива Тайга 4×4",
-            subtitle = "Гряземес с понижайкой",
+            subtitle = "Гряземес с понижайкой и кенгурятником",
             tier = 2,
             requiredRep = 35,
             bodyStyle = BodyStyle.LIFTED_SUV,
             defaultYearRange = 1994..2004,
             baseBuyPrice = 86000,
-            baseRestoredValue = 258000,
-            defaultBodyColorHex = 0xFF3E7C59
+            baseRestoredValue = 262000,
+            defaultBodyColorHex = 0xFF3E7C59,
+            engineSpec = "1.7 Инжектор 4×4",
+            horsepower = 83,
+            driveType = "Полный 4×4"
+        ),
+        CarModelSpec(
+            id = "gazel_pickup",
+            name = "Пикап «Фермер» 4×4",
+            subtitle = "Открытый бортовой кузов и дуги",
+            tier = 2,
+            requiredRep = 50,
+            bodyStyle = BodyStyle.PICKUP_TRUCK,
+            defaultYearRange = 1999..2010,
+            baseBuyPrice = 104000,
+            baseRestoredValue = 310000,
+            defaultBodyColorHex = 0xFF3677B8,
+            engineSpec = "2.5 Дизель Турбо",
+            horsepower = 128,
+            driveType = "Полный 4×4"
         ),
         CarModelSpec(
             id = "volga_24",
             name = "Волга ГАЗ-24",
-            subtitle = "Хромированный крейсер",
+            subtitle = "Хромированный баржа-крейсер",
             tier = 2,
             requiredRep = 60,
             bodyStyle = BodyStyle.LONG_VOLGA,
             defaultYearRange = 1979..1987,
-            baseBuyPrice = 112000,
-            baseRestoredValue = 330000,
-            defaultBodyColorHex = 0xFF2F3A48
+            baseBuyPrice = 116000,
+            baseRestoredValue = 345000,
+            defaultBodyColorHex = 0xFF2F3A48,
+            engineSpec = "2.4 ЗМЗ-24Д",
+            horsepower = 95,
+            driveType = "Задний"
         ),
         CarModelSpec(
             id = "golfik_2",
-            name = "Гольфик II 1.8",
+            name = "Гольфик II GTI",
             subtitle = "Немецкий квадрат 90-х",
             tier = 2,
-            requiredRep = 85,
+            requiredRep = 80,
             bodyStyle = BodyStyle.EURO_HATCH,
             defaultYearRange = 1988..1992,
             baseBuyPrice = 138000,
-            baseRestoredValue = 405000,
-            defaultBodyColorHex = 0xFF2D6CC4
+            baseRestoredValue = 412000,
+            defaultBodyColorHex = 0xFF2D6CC4,
+            engineSpec = "1.8 GTI 16V",
+            horsepower = 139,
+            driveType = "Передний"
         ),
         CarModelSpec(
             id = "audi_bochka",
-            name = "Ауди Бочка 80",
+            name = "Ауди «Бочка» 80",
             subtitle = "Оцинкованная легенда",
             tier = 3,
-            requiredRep = 120,
+            requiredRep = 105,
             bodyStyle = BodyStyle.CLASSIC_SEDAN,
             defaultYearRange = 1991..1995,
-            baseBuyPrice = 185000,
-            baseRestoredValue = 545000,
-            defaultBodyColorHex = 0xFF7D2E3B
+            baseBuyPrice = 178000,
+            baseRestoredValue = 535000,
+            defaultBodyColorHex = 0xFF7D2E3B,
+            engineSpec = "2.0E Quattro",
+            horsepower = 140,
+            driveType = "Полный"
+        ),
+        CarModelSpec(
+            id = "bmw_e34",
+            name = "Бэха «Пятёрка» E34",
+            subtitle = "Акулий нос и рядная шестёрка",
+            tier = 3,
+            requiredRep = 130,
+            bodyStyle = BodyStyle.SPORT_SEDAN_E34,
+            defaultYearRange = 1990..1996,
+            baseBuyPrice = 215000,
+            baseRestoredValue = 640000,
+            defaultBodyColorHex = 0xFF222938,
+            engineSpec = "2.5 M50B25 R6",
+            horsepower = 192,
+            driveType = "Задний"
+        ),
+        CarModelSpec(
+            id = "mark_two",
+            name = "Марк II «Самурай» JDM",
+            subtitle = "Правый руль, турбо и дрифт-настрой",
+            tier = 3,
+            requiredRep = 155,
+            bodyStyle = BodyStyle.JDM_COUPE,
+            defaultYearRange = 1993..1998,
+            baseBuyPrice = 258000,
+            baseRestoredValue = 765000,
+            defaultBodyColorHex = 0xFFE8EEF5,
+            engineSpec = "2.5 1JZ-GTE Turbo",
+            horsepower = 280,
+            driveType = "Задний"
         ),
         CarModelSpec(
             id = "skoda_oktavka",
-            name = "Шкода Октавка Тур",
-            subtitle = "Чешский лифтбек 1.8T",
+            name = "Шкода Октавка Тур 1.8T",
+            subtitle = "Чешский лифтбек под Stage 2",
             tier = 3,
-            requiredRep = 160,
+            requiredRep = 175,
             bodyStyle = BodyStyle.MODERN_LIFTBACK,
             defaultYearRange = 2002..2008,
-            baseBuyPrice = 248000,
-            baseRestoredValue = 710000,
-            defaultBodyColorHex = 0xFF2F9A66
+            baseBuyPrice = 285000,
+            baseRestoredValue = 820000,
+            defaultBodyColorHex = 0xFF2F9A66,
+            engineSpec = "1.8T AGU Турбо",
+            horsepower = 180,
+            driveType = "Передний"
         ),
         CarModelSpec(
             id = "skoda_superb",
             name = "Шкода Суперб V6",
-            subtitle = "Бизнес-баржа под проект",
-            tier = 3,
+            subtitle = "Бизнес-флагман с полным приводом",
+            tier = 4,
             requiredRep = 210,
             bodyStyle = BodyStyle.MODERN_LIFTBACK,
-            defaultYearRange = 2009..2013,
-            baseBuyPrice = 340000,
-            baseRestoredValue = 980000,
-            defaultBodyColorHex = 0xFF344B73
+            defaultYearRange = 2009..2014,
+            baseBuyPrice = 355000,
+            baseRestoredValue = 1040000,
+            defaultBodyColorHex = 0xFF344B73,
+            engineSpec = "3.6 FSI V6 4×4",
+            horsepower = 260,
+            driveType = "Полный 4×4"
+        ),
+        CarModelSpec(
+            id = "gelik_500",
+            name = "Гелик «Кубик» G500",
+            subtitle = "Брутальный V8 на раме с боковым выхлопом",
+            tier = 4,
+            requiredRep = 250,
+            bodyStyle = BodyStyle.LUXURY_G_WAGON,
+            defaultYearRange = 2002..2012,
+            baseBuyPrice = 490000,
+            baseRestoredValue = 1480000,
+            defaultBodyColorHex = 0xFF1F242D,
+            engineSpec = "5.0 M113 V8",
+            horsepower = 296,
+            driveType = "Полный 4×4"
         )
     )
 
@@ -228,20 +360,45 @@ object GameCatalog {
         Triple("Дядя Толя", "Посёлок Заречный", "Стояла в огороде 7 лет под яблоней. Заводилась в 2018-м, искра есть!"),
         Triple("Студент Макс", "Общага №4", "Брал под дрифт, но кончились деньги на бензин. Стучит че-то снизу, пустяк!"),
         Triple("Бабушка Зина", "Тульская обл.", "Дед ездил только за рассадой! В полу дырочка маленькая — ковриком прикрыта."),
-        Triple("Автослесарь Жора", "Промзона", "Проект не доделал, руки не доходят. Движок под переборку, кузов ржавый в хлам.")
+        Triple("Автослесарь Жора", "Промзона", "Проект не доделал, руки не доходят. Движок под переборку, кузов ржавый в хлам."),
+        Triple("Дядя Витя", "ГСК «Восход»", "Отдам в добрые руки! В багажнике бонусом мешок старых свечей и домкрат.")
+    )
+
+    private val plateLetters = listOf("А", "В", "Е", "К", "М", "Н", "О", "Р", "С", "Т", "У", "Х")
+    private val plateRegions = listOf("77", "50", "78", "66", "52", "16", "23", "71")
+
+    private val reportBadgePool = listOf(
+        "Оригинал ПТС",
+        "4+ владельца",
+        "Скручен пробег?",
+        "Стояла в гараже",
+        "ДТП с забором",
+        "Редкий кузов!",
+        "Есть торг у капота",
+        "Мотор под проект",
+        "Запретов нет ✓"
     )
 
     fun generateListings(reputation: Int): List<MarketListing> {
-        val unlocked = cars.filter { it.requiredRep <= reputation + 20 }
+        val unlocked = cars.filter { it.requiredRep <= reputation + 35 }
         val rng = Random(System.currentTimeMillis())
         return unlocked.mapIndexed { idx, spec ->
             val seller = sellers[(idx + rng.nextInt(sellers.size)) % sellers.size]
             val trash = if (spec.tier == 1) rng.nextInt(2, 4) else rng.nextInt(1, 4)
             val year = rng.nextInt(spec.defaultYearRange.first, spec.defaultYearRange.last + 1)
-            val mileage = rng.nextInt(145, 390) * 1000
-            val priceFactor = rng.nextDouble(0.88, 1.14)
+            val mileage = rng.nextInt(135, 410) * 1000
+            val priceFactor = rng.nextDouble(0.86, 1.14)
             val asking = ((spec.baseBuyPrice * priceFactor) / 500).toInt() * 500
             val minAcceptable = ((asking * rng.nextDouble(0.72, 0.84)) / 500).toInt() * 500
+            val plate = "${plateLetters[rng.nextInt(plateLetters.size)]}${rng.nextInt(100, 999)}" +
+                "${plateLetters[rng.nextInt(plateLetters.size)]}${plateLetters[rng.nextInt(plateLetters.size)]} " +
+                plateRegions[rng.nextInt(plateRegions.size)]
+            val badges = buildList {
+                add(if (trash == 3) "Гниль насквозь" else if (trash == 2) "Требует сварки" else "Крепкий кузов")
+                add(reportBadgePool[rng.nextInt(reportBadgePool.size)])
+                if (spec.tier >= 3) add("Высокий спрос ★")
+            }.distinct()
+
             MarketListing(
                 id = UUID.randomUUID().toString(),
                 specId = spec.id,
@@ -260,11 +417,19 @@ object GameCatalog {
                 bodyColorHex = spec.defaultBodyColorHex,
                 rustPercent = when (trash) {
                     3 -> rng.nextInt(72, 95)
-                    2 -> rng.nextInt(48, 72)
-                    else -> rng.nextInt(25, 48)
+                    2 -> rng.nextInt(46, 72)
+                    else -> rng.nextInt(22, 46)
                 },
                 floorHoles = trash >= 2,
-                hiddenFaultCount = rng.nextInt(5, 10)
+                hiddenFaultCount = rng.nextInt(5, 11),
+                bodyStyleName = spec.bodyStyle.name,
+                engineSpec = spec.engineSpec,
+                horsepower = spec.horsepower,
+                driveType = spec.driveType,
+                estimatedRestoredValue = spec.baseRestoredValue,
+                photoSceneId = (idx + rng.nextInt(4)) % 4,
+                licensePlate = plate,
+                historyBadges = badges
             )
         }
     }
@@ -272,7 +437,6 @@ object GameCatalog {
     fun createCarProjectFromListing(listing: MarketListing, paidPrice: Int): CarProject {
         val spec = specById(listing.specId)
         val rng = Random(System.currentTimeMillis())
-        // Guarantee a fun mix of body rust, rotted floor pan, and engine defects (including deep pistons/gasket!)
         val parts = PartType.entries.map { partType ->
             val condition = when (partType) {
                 PartType.BODY_RUST_PANELS -> (100 - listing.rustPercent).coerceIn(8, 52)

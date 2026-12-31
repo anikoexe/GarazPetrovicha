@@ -270,14 +270,21 @@ enum class PartType(
     )
 }
 
-enum class BodyStyle {
-    REAR_BOX_PYRIK,
-    CLASSIC_SEDAN,
-    WEDGE_HATCH,
-    LIFTED_SUV,
-    LONG_VOLGA,
-    EURO_HATCH,
-    MODERN_LIFTBACK
+enum class BodyStyle(val shapeLabel: String) {
+    REAR_BOX_PYRIK("Заднемоторное купе"),
+    MICRO_HATCH("Микро-хэтчбек"),
+    CLASSIC_SEDAN("Классический седан"),
+    WEDGE_HATCH("Хэтчбек «Зубило»"),
+    CARGO_VAN_KABLUK("Фургон «Каблук»"),
+    LIFTED_SUV("Внедорожник 4×4"),
+    BREAD_VAN_BUHANKA("Микроавтобус «Буханка»"),
+    LONG_VOLGA("Представительский седан"),
+    PICKUP_TRUCK("Пикап с кузовом"),
+    EURO_HATCH("Евро-хэтч GTI"),
+    SPORT_SEDAN_E34("Спорт-седан 90-х"),
+    JDM_COUPE("JDM Купе-седан"),
+    MODERN_LIFTBACK("Лифтбек"),
+    LUXURY_G_WAGON("Рамный Гелик")
 }
 
 data class CarModelSpec(
@@ -290,7 +297,10 @@ data class CarModelSpec(
     val defaultYearRange: IntRange,
     val baseBuyPrice: Int,
     val baseRestoredValue: Int,
-    val defaultBodyColorHex: Long
+    val defaultBodyColorHex: Long,
+    val engineSpec: String = "1.5 Карб",
+    val horsepower: Int = 72,
+    val driveType: String = "Задний"
 )
 
 data class PartState(
@@ -423,7 +433,96 @@ data class MarketListing(
     val rustPercent: Int,
     val floorHoles: Boolean,
     val hiddenFaultCount: Int,
-    val sellerLastReply: String = "Алё, слушаю! Тачка огонь, бери пока не забрали!"
+    val sellerLastReply: String = "Алё, слушаю! Тачка огонь, бери пока не забрали!",
+    val bodyStyleName: String = BodyStyle.CLASSIC_SEDAN.name,
+    val engineSpec: String = "1.5 Карб",
+    val horsepower: Int = 72,
+    val driveType: String = "Задний",
+    val estimatedRestoredValue: Int = 110000,
+    val photoSceneId: Int = 0, // 0=Garages, 1=Apple Orchard, 2=Industrial Zone, 3=Snowy Yard
+    val licensePlate: String = "А777АА 77",
+    val historyBadges: List<String> = emptyList()
+) {
+    val bodyStyle: BodyStyle
+        get() = BodyStyle.entries.firstOrNull { it.name == bodyStyleName } ?: BodyStyle.CLASSIC_SEDAN
+}
+
+enum class GarageHazardType(
+    val title: String,
+    val shortAlert: String,
+    val fixButtonText: String,
+    val rewardRubles: Int,
+    val accentHex: Long
+) {
+    POWER_OUTAGE(
+        title = "Выбило пробки в гараже!",
+        shortAlert = "Свет моргает и падает напряжение! Щёлкни автомат в щитке!",
+        fixButtonText = "Включить щиток!",
+        rewardRubles = 1800,
+        accentHex = 0xFFFFB020
+    ),
+    OIL_SPILL(
+        title = "Лужа отработки на полу!",
+        shortAlert = "Скользко! Медленнее ходьба — убери масло с бетона!",
+        fixButtonText = "Засыпать опилками!",
+        rewardRubles = 1400,
+        accentHex = 0xFFFF7A33
+    ),
+    STILL_OVERPRESSURE(
+        title = "Перегрев медного аппарата!",
+        shortAlert = "Аппарат Деда свистит! Срочно страви пар ради двойной партии!",
+        fixButtonText = "Стравить клапан (2× пар)!",
+        rewardRubles = 2600,
+        accentHex = 0xFF2CE8B3
+    ),
+    SCANNER_STATIC(
+        title = "Радиопомехи в сети!",
+        shortAlert = "Сильные помехи сбивают первач-сканер и осциллограф!",
+        fixButtonText = "Настроить фильтр!",
+        rewardRubles = 1600,
+        accentHex = 0xFFA66BFF
+    ),
+    SEIZED_BOLT(
+        title = "Прикипевший ржавый болт!",
+        shortAlert = "Гайка намертво закисла — залей WD-40 и сорви!",
+        fixButtonText = "Пшикнуть WD-40!",
+        rewardRubles = 1200,
+        accentHex = 0xFFFF4F63
+    )
+}
+
+data class ActiveGarageHazard(
+    val id: String,
+    val type: GarageHazardType,
+    val severity: Float = 1f,
+    val remainingClicks: Int = 3,
+    val maxClicks: Int = 3
+)
+
+enum class RepairMiniGameMode {
+    TORQUE_WRENCH,   // Timing ring: hit sweet spot to unscrew fast, risk seized bolt interference!
+    WELD_OR_GRIND,   // Hold/Pulse precision heat bar: weld floor/grind rust without overheating!
+    ENGINE_TUNER     // Acoustic pitch resonance tuner: align wave to green for +12% engine tuning bonus!
+}
+
+data class ActiveRepairMiniGame(
+    val id: Long,
+    val mode: RepairMiniGameMode,
+    val partType: PartType,
+    val title: String,
+    val subtitle: String,
+    val requiredHits: Int = 3,
+    val currentHits: Int = 0,
+    val seizedBoltJam: Boolean = false // Interference during mini-game: must tap WD-40 to clear!
+)
+
+data class WorldCallout(
+    val id: Long,
+    val text: String,
+    val worldX: Float,
+    val worldY: Float,
+    val worldZ: Float,
+    val colorHex: Long
 )
 
 data class BuyerOffer(

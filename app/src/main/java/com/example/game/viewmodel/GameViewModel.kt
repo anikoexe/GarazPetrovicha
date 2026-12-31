@@ -11,12 +11,15 @@ import com.example.game.data.GameDatabase
 import com.example.game.data.GameRepository
 import com.example.game.data.SoldCarEntity
 import com.example.game.model.ActiveDelivery
+import com.example.game.model.ActiveGarageHazard
+import com.example.game.model.ActiveRepairMiniGame
 import com.example.game.model.BuyerOffer
 import com.example.game.model.CarProject
 import com.example.game.model.CarZone
 import com.example.game.model.CareerState
 import com.example.game.model.EquippedTool
 import com.example.game.model.GarageEquipmentType
+import com.example.game.model.GarageHazardType
 import com.example.game.model.GrandpaDialogue
 import com.example.game.model.GrandpaMood
 import com.example.game.model.GraphicsQuality
@@ -30,6 +33,7 @@ import com.example.game.model.PartDeliveryMode
 import com.example.game.model.PartMarketListing
 import com.example.game.model.PartType
 import com.example.game.model.ParticleType
+import com.example.game.model.RepairMiniGameMode
 import com.example.game.model.SideJob
 import com.example.game.model.StanceStyle
 import com.example.game.model.TutorialStep
@@ -37,6 +41,7 @@ import com.example.game.model.UpgradeType
 import com.example.game.model.VisualBurst
 import com.example.game.model.WheelStyle
 import com.example.game.model.WorkerTask
+import com.example.game.model.WorldCallout
 import com.example.game.render3d.CustomerBayState
 import com.example.game.render3d.FocusedTarget
 import com.example.game.render3d.WalkWaypoint
@@ -98,6 +103,11 @@ data class GarageUiState(
     // Living Bay #2 Drive-In Customer Job!
     val customerBay: CustomerBayState? = null,
     val sideJobs: List<SideJob> = GameCatalog.sideJobsCatalog,
+    // Dynamic Interferences ("Помехи"), Tactile Repair Mini-Games & 3D Diegetic Callouts
+    val activeHazard: ActiveGarageHazard? = null,
+    val activeMiniGame: ActiveRepairMiniGame? = null,
+    val worldCallout: WorldCallout? = null,
+    val comboCount: Int = 0,
     // Particles & Audio Oscilloscope
     val visualBurst: VisualBurst? = null,
     val waveform: FloatArray = FloatArray(48)
@@ -196,6 +206,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+                // Every ~48s spawn a dynamic Garage Interference ("Помеха" — power outage, oil spill, still pressure, radio static!)
+                if (tick % 600 == 360 && !_ui.value.showMainMenu &&
+                    career.value.empire.graphics.hazardsEnabled &&
+                    _ui.value.activeHazard == null &&
+                    _ui.value.activeMiniGame == null
+                ) {
+                    spawnRandomHazard()
+                }
             }
         }
     }
@@ -266,6 +284,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun applyGraphicsPreset(quality: GraphicsQuality) {
         audio.playSfx(GarageSfx.POP_CLICK)
+        val cur = career.value.empire.graphics
         val preset = when (quality) {
             GraphicsQuality.LOW -> GraphicsSettings(
                 qualityName = quality.name,
@@ -273,9 +292,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 outlinesEnabled = false,
                 streetNpcEnabled = false,
                 particlesEnabled = false,
-                fovScale = career.value.empire.graphics.fovScale,
-                lookSensitivity = career.value.empire.graphics.lookSensitivity,
-                showFpsCounter = career.value.empire.graphics.showFpsCounter
+                shadersEnabled = false,
+                hazardsEnabled = cur.hazardsEnabled,
+                miniGamesEnabled = cur.miniGamesEnabled,
+                fovScale = cur.fovScale,
+                lookSensitivity = cur.lookSensitivity,
+                showFpsCounter = cur.showFpsCounter
             )
             GraphicsQuality.MEDIUM -> GraphicsSettings(
                 qualityName = quality.name,
@@ -283,9 +305,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 outlinesEnabled = true,
                 streetNpcEnabled = false,
                 particlesEnabled = true,
-                fovScale = career.value.empire.graphics.fovScale,
-                lookSensitivity = career.value.empire.graphics.lookSensitivity,
-                showFpsCounter = career.value.empire.graphics.showFpsCounter
+                shadersEnabled = true,
+                hazardsEnabled = cur.hazardsEnabled,
+                miniGamesEnabled = cur.miniGamesEnabled,
+                fovScale = cur.fovScale,
+                lookSensitivity = cur.lookSensitivity,
+                showFpsCounter = cur.showFpsCounter
             )
             GraphicsQuality.HIGH -> GraphicsSettings(
                 qualityName = quality.name,
@@ -293,9 +318,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 outlinesEnabled = true,
                 streetNpcEnabled = true,
                 particlesEnabled = true,
-                fovScale = career.value.empire.graphics.fovScale,
-                lookSensitivity = career.value.empire.graphics.lookSensitivity,
-                showFpsCounter = career.value.empire.graphics.showFpsCounter
+                shadersEnabled = true,
+                hazardsEnabled = cur.hazardsEnabled,
+                miniGamesEnabled = cur.miniGamesEnabled,
+                fovScale = cur.fovScale,
+                lookSensitivity = cur.lookSensitivity,
+                showFpsCounter = cur.showFpsCounter
             )
             GraphicsQuality.ULTRA -> GraphicsSettings(
                 qualityName = quality.name,
@@ -303,9 +331,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 outlinesEnabled = true,
                 streetNpcEnabled = true,
                 particlesEnabled = true,
-                fovScale = career.value.empire.graphics.fovScale,
-                lookSensitivity = career.value.empire.graphics.lookSensitivity,
-                showFpsCounter = career.value.empire.graphics.showFpsCounter
+                shadersEnabled = true,
+                hazardsEnabled = cur.hazardsEnabled,
+                miniGamesEnabled = cur.miniGamesEnabled,
+                fovScale = cur.fovScale,
+                lookSensitivity = cur.lookSensitivity,
+                showFpsCounter = cur.showFpsCounter
             )
         }
         updateGraphics { preset }
@@ -543,10 +574,348 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 showPartsMarket = false,
                 showGraphicsSettings = false,
                 showToastCelebration = false,
+                activeMiniGame = null,
                 hagglingListingId = null,
                 sellingMode = false
             )
         }
+    }
+
+    // ===================== DYNAMIC GARAGE HAZARDS («ПОМЕХИ»), MINI-GAMES & 3D CALLOUTS =====================
+
+    private fun spawnCallout(
+        text: String,
+        worldX: Float = -1.65f,
+        worldY: Float = 1.65f,
+        worldZ: Float = -0.35f,
+        colorHex: Long = 0xFFFFB020
+    ) {
+        val calloutId = System.nanoTime()
+        _ui.update {
+            it.copy(worldCallout = WorldCallout(calloutId, text, worldX, worldY, worldZ, colorHex))
+        }
+        viewModelScope.launch {
+            delay(1650)
+            _ui.update { st ->
+                if (st.worldCallout?.id == calloutId) st.copy(worldCallout = null) else st
+            }
+        }
+    }
+
+    fun spawnRandomHazard(forcedType: GarageHazardType? = null) {
+        val pool = listOf(
+            GarageHazardType.POWER_OUTAGE,
+            GarageHazardType.OIL_SPILL,
+            GarageHazardType.STILL_OVERPRESSURE,
+            GarageHazardType.SCANNER_STATIC
+        )
+        val type = forcedType ?: pool.random()
+        val clicks = if (type == GarageHazardType.POWER_OUTAGE) 2 else 3
+        val hazard = ActiveGarageHazard(
+            id = UUID.randomUUID().toString(),
+            type = type,
+            severity = 1f,
+            remainingClicks = clicks,
+            maxClicks = clicks
+        )
+        audio.playSfx(if (type == GarageHazardType.STILL_OVERPRESSURE) GarageSfx.SCANNER_STEAM else GarageSfx.CENSOR_BEEP)
+        val (cx, cy, cz) = when (type) {
+            GarageHazardType.POWER_OUTAGE -> Triple(-4.3f, 1.85f, -4.4f)
+            GarageHazardType.OIL_SPILL -> Triple(-0.25f, 0.45f, 1.85f)
+            GarageHazardType.STILL_OVERPRESSURE -> Triple(3.8f, 1.8f, -3.5f)
+            else -> Triple(0f, 1.6f, 0f)
+        }
+        spawnCallout("ПОМЕХА!", cx, cy, cz, type.accentHex)
+        _ui.update {
+            it.copy(
+                activeHazard = hazard,
+                grandpa = GrandpaDialogue(
+                    mood = GrandpaMood.SHOCKED,
+                    text = "${type.title} ${type.shortAlert}",
+                    shakeNonce = System.nanoTime()
+                ),
+                grandpaBannerVisible = true
+            )
+        }
+    }
+
+    fun walkToActiveHazard() {
+        val hazard = _ui.value.activeHazard ?: return
+        val wp = when (hazard.type) {
+            GarageHazardType.POWER_OUTAGE -> WalkWaypoint.FUSE_BOX
+            GarageHazardType.OIL_SPILL -> WalkWaypoint.CENTER
+            GarageHazardType.STILL_OVERPRESSURE -> WalkWaypoint.GRANDPA
+            else -> WalkWaypoint.WORKBENCH
+        }
+        walkTo(wp)
+    }
+
+    fun workOnActiveHazard() {
+        val hazard = _ui.value.activeHazard ?: return
+        swingHandTool()
+        val nextLeft = (hazard.remainingClicks - 1).coerceAtLeast(0)
+        val (cx, cy, cz) = when (hazard.type) {
+            GarageHazardType.POWER_OUTAGE -> Triple(-4.3f, 1.85f, -4.4f)
+            GarageHazardType.OIL_SPILL -> Triple(-0.25f, 0.55f, 1.85f)
+            GarageHazardType.STILL_OVERPRESSURE -> Triple(3.8f, 1.8f, -3.5f)
+            else -> Triple(-1.65f, 1.7f, -0.35f)
+        }
+        if (nextLeft > 0) {
+            audio.playSfx(
+                when (hazard.type) {
+                    GarageHazardType.STILL_OVERPRESSURE -> GarageSfx.SCANNER_STEAM
+                    GarageHazardType.POWER_OUTAGE -> GarageSfx.BOLT_RATCHET
+                    else -> GarageSfx.POP_CLICK
+                }
+            )
+            spawnCallout("ЕЩЁ $nextLeft!", cx, cy, cz, hazard.type.accentHex)
+            _ui.update { it.copy(activeHazard = hazard.copy(remainingClicks = nextLeft)) }
+        } else {
+            val cur = career.value
+            val bonus = hazard.type.rewardRubles
+            audio.playSfx(GarageSfx.CASH_CHIME)
+            triggerBurst(ParticleType.POLISH_STARS, "УСТРАНЕНО! +${formatRubles(bonus)}")
+            spawnCallout("+${formatRubles(bonus)}!", cx, cy, cz, 0xFF46E078)
+            val nextCareer = when (hazard.type) {
+                GarageHazardType.STILL_OVERPRESSURE -> cur.copy(
+                    rubles = cur.rubles + bonus,
+                    reputation = cur.reputation + 4,
+                    vaporCharge = 100,
+                    stillBatchProgress = 100
+                )
+                else -> cur.copy(
+                    rubles = cur.rubles + bonus,
+                    reputation = cur.reputation + 3
+                )
+            }
+            persistCareer(nextCareer)
+            _ui.update {
+                it.copy(
+                    activeHazard = null,
+                    grandpa = GrandpaDialogue(
+                        mood = GrandpaMood.HAPPY,
+                        text = if (hazard.type == GarageHazardType.STILL_OVERPRESSURE) {
+                            "Вовремя стравил! Аппарат выдал двойной первач 100% + ${formatRubles(bonus)}!"
+                        } else {
+                            "Красавчик! Помеху «${hazard.type.title}» устранили на раз-два! +${formatRubles(bonus)}!"
+                        }
+                    ),
+                    grandpaBannerVisible = true
+                )
+            }
+        }
+    }
+
+    fun launchRepairMiniGame(partType: PartType) {
+        val cur = career.value
+        val car = cur.activeCar ?: return
+        val part = car.parts.firstOrNull { it.partType == partType } ?: return
+
+        if (partType.isWorkSurface) {
+            if (part.workStage >= 3 && part.condition >= 98) return
+            val stageCost = ((partType.usedPrice / 3) * cur.partDiscountMultiplier()).toInt().coerceAtLeast(500)
+            if (cur.rubles < stageCost) {
+                notEnoughMoneyMessage(stageCost)
+                return
+            }
+            audio.playSfx(GarageSfx.POP_CLICK)
+            val isWelding = partType == PartType.FLOOR_PAN || partType == PartType.SIDE_SILLS
+            _ui.update {
+                it.copy(
+                    showPartSheet = false,
+                    activeMiniGame = ActiveRepairMiniGame(
+                        id = System.nanoTime(),
+                        mode = RepairMiniGameMode.WELD_OR_GRIND,
+                        partType = partType,
+                        title = if (isWelding) "Сварка: ${partType.displayName}" else "Зачистка/Покраска: ${partType.displayName}",
+                        subtitle = "Попади в зелёно-золотую дугу 3 раза — получишь комбо-бонус за идеальный шов!",
+                        requiredHits = 3,
+                        currentHits = 0
+                    )
+                )
+            }
+        } else {
+            if (!part.installed) return
+            val blocker = findBlockerPart(car, partType)
+            if (blocker != null) {
+                audio.playSfx(GarageSfx.POP_CLICK)
+                _ui.update {
+                    it.copy(
+                        selectedPart = blocker,
+                        grandpa = GrandpaDialogue(GrandpaMood.HAPPY, "Сначала скрути сверху «${blocker.displayName}»!"),
+                        grandpaBannerVisible = true
+                    )
+                }
+                return
+            }
+            audio.playSfx(GarageSfx.POP_CLICK)
+            val hitsNeeded = (part.boltsTightened - (cur.wrenchLevel - 1)).coerceIn(2, 4)
+            _ui.update {
+                it.copy(
+                    showPartSheet = false,
+                    activeMiniGame = ActiveRepairMiniGame(
+                        id = System.nanoTime(),
+                        mode = RepairMiniGameMode.TORQUE_WRENCH,
+                        partType = partType,
+                        title = "Снятие: ${partType.displayName}",
+                        subtitle = "Жми, когда стрелка в зелёной зоне! Промах может заклинить ржавый болт!",
+                        requiredHits = hitsNeeded,
+                        currentHits = 0
+                    )
+                )
+            }
+        }
+    }
+
+    fun launchEngineTunerMiniGame() {
+        val car = career.value.activeCar ?: return
+        if (!_ui.value.engineRunning) {
+            toggleIgnition()
+            if (!_ui.value.engineRunning) return
+        }
+        audio.playSfx(GarageSfx.POP_CLICK)
+        _ui.update {
+            it.copy(
+                activeMiniGame = ActiveRepairMiniGame(
+                    id = System.nanoTime(),
+                    mode = RepairMiniGameMode.ENGINE_TUNER,
+                    partType = PartType.SPARK_PLUGS,
+                    title = "Резонанс карбюратора и зажигания",
+                    subtitle = "Совмести красную волну мотора с зелёным эталоном для +2 500 ₽ и +12% к мотору!",
+                    requiredHits = 1,
+                    currentHits = 0
+                )
+            )
+        }
+    }
+
+    fun onMiniGameTap(perfect: Boolean) {
+        val mg = _ui.value.activeMiniGame ?: return
+        if (mg.seizedBoltJam) return
+        swingHandTool()
+
+        if (perfect) {
+            val nextHits = mg.currentHits + 1
+            val nextCombo = (_ui.value.comboCount + 1).coerceAtMost(25)
+            audio.playSfx(if (mg.mode == RepairMiniGameMode.WELD_OR_GRIND) GarageSfx.WELD_ARC else GarageSfx.BOLT_RATCHET)
+            spawnCallout(
+                text = if (nextCombo >= 2) "В ТОЧКУ! ×$nextCombo" else "КЛАЦ!",
+                colorHex = if (nextCombo >= 3) 0xFF46E078 else 0xFFFFB020
+            )
+            if (nextHits >= mg.requiredHits) {
+                val comboBonus = 450 + nextCombo * 220
+                _ui.update { it.copy(activeMiniGame = null, comboCount = nextCombo) }
+                if (mg.mode == RepairMiniGameMode.WELD_OR_GRIND) {
+                    advanceSurfaceWork(mg.partType)
+                    val c = career.value
+                    persistCareer(c.copy(rubles = c.rubles + comboBonus))
+                    triggerBurst(ParticleType.POLISH_STARS, "КОМБО ×$nextCombo! +${formatRubles(comboBonus)}")
+                } else {
+                    forceRemovePartWithBonus(mg.partType, comboBonus)
+                }
+            } else {
+                _ui.update {
+                    it.copy(
+                        comboCount = nextCombo,
+                        activeMiniGame = mg.copy(currentHits = nextHits)
+                    )
+                }
+            }
+        } else {
+            audio.playSfx(GarageSfx.CENSOR_BEEP)
+            val jamChance = if (career.value.empire.graphics.hazardsEnabled && mg.mode == RepairMiniGameMode.TORQUE_WRENCH) 0.48f else 0.20f
+            val jammed = Random.nextFloat() < jamChance
+            spawnCallout(if (jammed) "ПРИКИПЕЛ!" else "МИМО!", colorHex = 0xFFFF4F63)
+            _ui.update {
+                it.copy(
+                    comboCount = 0,
+                    activeMiniGame = mg.copy(seizedBoltJam = jammed)
+                )
+            }
+        }
+    }
+
+    fun clearMiniGameSeizedJam() {
+        val mg = _ui.value.activeMiniGame ?: return
+        swingHandTool()
+        audio.playSfx(GarageSfx.SPRAY_MIST)
+        triggerBurst(ParticleType.VAPOR_MINT, "WD-40 СРАБОТАЛ!")
+        spawnCallout("WD-40!", colorHex = 0xFF2CE8B3)
+        _ui.update { it.copy(activeMiniGame = mg.copy(seizedBoltJam = false)) }
+    }
+
+    fun completeEngineTunerMiniGame() {
+        val cur = career.value
+        val car = cur.activeCar ?: return
+        val nextCombo = (_ui.value.comboCount + 1).coerceAtMost(25)
+        val reward = 2500 + nextCombo * 200
+        audio.playSfx(GarageSfx.CASH_CHIME)
+        triggerBurst(ParticleType.POLISH_STARS, "РЕЗОНАНС 100%! +${formatRubles(reward)}")
+        spawnCallout("РЕЗОНАНС 100%!", colorHex = 0xFF46E078)
+
+        val weakest = car.parts
+            .filter { it.partType.zone == CarZone.ENGINE && it.installed && it.condition < 100 }
+            .minByOrNull { it.condition }
+        val updatedParts = if (weakest != null) {
+            car.parts.map {
+                if (it.partType == weakest.partType) it.copy(condition = (it.condition + 12).coerceAtMost(100), diagnosed = true)
+                else it
+            }
+        } else car.parts
+
+        persistCareer(
+            cur.copy(
+                rubles = cur.rubles + reward,
+                reputation = cur.reputation + 4,
+                activeCar = car.copy(parts = updatedParts)
+            )
+        )
+        _ui.update {
+            it.copy(
+                activeMiniGame = null,
+                comboCount = nextCombo,
+                grandpa = GrandpaDialogue(
+                    mood = GrandpaMood.HAPPY,
+                    text = "Вот это настройка зажигания!! Мотор поёт, +${formatRubles(reward)} и подтянули «${weakest?.partType?.displayName ?: "движок"}»!"
+                ),
+                grandpaBannerVisible = true
+            )
+        }
+    }
+
+    fun dismissMiniGame() {
+        _ui.update { it.copy(activeMiniGame = null) }
+    }
+
+    private fun forceRemovePartWithBonus(partType: PartType, bonusRubles: Int) {
+        val cur = career.value
+        val car = cur.activeCar ?: return
+        if (_ui.value.engineRunning && partType.zone == CarZone.ENGINE) {
+            _ui.update { it.copy(engineRunning = false) }
+            audio.updateFromCar(car, false, _ui.value.engineRpm)
+        }
+        audio.playSfx(GarageSfx.CASH_CHIME)
+        triggerBurst(ParticleType.BOLT_POP, "СНЯТО ИДЕАЛЬНО! +${formatRubles(bonusRubles)}")
+        val updatedParts = car.parts.map { p ->
+            when {
+                p.partType == partType -> p.copy(boltsTightened = 0, installed = false, diagnosed = true)
+                partType.name in p.partType.blockedBy -> p.copy(diagnosed = true)
+                else -> p
+            }
+        }
+        persistCareer(
+            cur.copy(
+                rubles = cur.rubles + bonusRubles,
+                activeCar = car.copy(parts = updatedParts)
+            )
+        )
+        openPartSheet(partType)
+        showGrandpa(
+            GrandpaDialogue(
+                mood = GrandpaMood.HAPPY,
+                text = "Мастерски скрутил «${partType.displayName}»! +${formatRubles(bonusRubles)} за чистую работу — теперь ставь новую!"
+            )
+        )
     }
 
     /**
@@ -556,6 +925,28 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         swingHandTool()
         val tool = _ui.value.equippedTool
         when (target) {
+            is FocusedTarget.FuseBox -> {
+                if (_ui.value.activeHazard?.type == GarageHazardType.POWER_OUTAGE) {
+                    workOnActiveHazard()
+                } else {
+                    audio.playSfx(GarageSfx.POP_CLICK)
+                    spawnCallout("220V OK!", -4.3f, 1.85f, -4.4f, 0xFF46E078)
+                    showGrandpa(
+                        GrandpaDialogue(
+                            mood = GrandpaMood.HAPPY,
+                            text = "Автоматы в щитке держат ровно! Если свет начнёт моргать — беги сюда щёлкать рубильник!"
+                        )
+                    )
+                }
+            }
+            is FocusedTarget.OilSpill -> {
+                if (_ui.value.activeHazard?.type == GarageHazardType.OIL_SPILL) {
+                    workOnActiveHazard()
+                } else {
+                    audio.playSfx(GarageSfx.POP_CLICK)
+                    showGrandpa(GrandpaDialogue(GrandpaMood.HAPPY, "Пол чистый, ни капли масла!"))
+                }
+            }
             is FocusedTarget.DeliveryCrate -> pickupDeliveryCrate()
             is FocusedTarget.HiredWorkerNpc -> {
                 audio.playSfx(GarageSfx.POP_CLICK)
@@ -584,7 +975,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     showGrandpa(GrandpaDialogue(GrandpaMood.HAPPY, tip))
                 }
             }
-            is FocusedTarget.MoonshineStill -> collectStillBatchIncome()
+            is FocusedTarget.MoonshineStill -> {
+                if (_ui.value.activeHazard?.type == GarageHazardType.STILL_OVERPRESSURE) {
+                    workOnActiveHazard()
+                } else {
+                    collectStillBatchIncome()
+                }
+            }
             is FocusedTarget.Workbench -> openWorkbenchOverlay(tab = 0)
             is FocusedTarget.GarageGate -> {
                 val existing = _ui.value.customerBay
@@ -612,7 +1009,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     val car = career.value.activeCar
                     val partState = car?.parts?.firstOrNull { it.partType == partType }
                     if (partState != null && partState.workStage < 3) {
-                        advanceSurfaceWork(partType)
+                        if (career.value.empire.graphics.miniGamesEnabled) {
+                            launchRepairMiniGame(partType)
+                        } else {
+                            advanceSurfaceWork(partType)
+                        }
                         return
                     }
                 }
@@ -620,10 +1021,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     val car = career.value.activeCar
                     val partState = car?.parts?.firstOrNull { it.partType == partType }
                     if (partState != null && partState.installed && partState.condition < 85 && findBlockerPart(car, partType) == null) {
-                        unboltOrRemovePart(partType)
-                        val after = career.value.activeCar?.parts?.firstOrNull { it.partType == partType }
-                        if (after != null && !after.installed) {
-                            openPartSheet(partType)
+                        if (career.value.empire.graphics.miniGamesEnabled) {
+                            launchRepairMiniGame(partType)
+                        } else {
+                            unboltOrRemovePart(partType)
+                            val after = career.value.activeCar?.parts?.firstOrNull { it.partType == partType }
+                            if (after != null && !after.installed) {
+                                openPartSheet(partType)
+                            }
                         }
                         return
                     }

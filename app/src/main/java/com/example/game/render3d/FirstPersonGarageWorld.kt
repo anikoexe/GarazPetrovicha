@@ -34,25 +34,24 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.game.data.BusinessCatalog
-import com.example.game.data.GameCatalog
 import com.example.game.model.ActiveDelivery
-import com.example.game.model.BodyStyle
+import com.example.game.model.ActiveGarageHazard
 import com.example.game.model.CarProject
 import com.example.game.model.EquippedTool
+import com.example.game.model.GarageHazardType
 import com.example.game.model.GrandpaMood
 import com.example.game.model.GraphicsQuality
 import com.example.game.model.GraphicsSettings
 import com.example.game.model.HiredWorker
 import com.example.game.model.OwnedProperty
-import com.example.game.model.PartState
-import com.example.game.model.PartType
 import com.example.game.model.PropertySpec
 import com.example.game.model.SideJob
-import com.example.game.model.WheelStyle
+import com.example.game.model.WorldCallout
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -62,8 +61,8 @@ import kotlin.math.sin
 
 data class CustomerBayState(
     val job: SideJob,
-    val progress: Int = 0, // 0..requiredTaps
-    val carRollProgress: Float = 0f, // 0f outside gate -> 1f parked in Bay #2
+    val progress: Int = 0,
+    val carRollProgress: Float = 0f,
     val leaving: Boolean = false,
     val bodyColorHex: Long = 0xFF3E92CC,
     val shirtColorHex: Long = 0xFFFF7A33
@@ -72,7 +71,7 @@ data class CustomerBayState(
 data class FirstPersonWorldSnapshot(
     val car: CarProject? = null,
     val carRollInProgress: Float = 1f,
-    val selectedPart: PartType? = null,
+    val selectedPart: com.example.game.model.PartType? = null,
     val equippedTool: EquippedTool = EquippedTool.HANDS,
     val toolSwingNonce: Long = 0L,
     val scannerActive: Boolean = false,
@@ -84,6 +83,8 @@ data class FirstPersonWorldSnapshot(
     val propertySpec: PropertySpec = BusinessCatalog.properties.first(),
     val hiredWorkers: List<HiredWorker> = emptyList(),
     val activeDelivery: ActiveDelivery? = null,
+    val activeHazard: ActiveGarageHazard? = null,
+    val worldCallout: WorldCallout? = null,
     val graphics: GraphicsSettings = GraphicsSettings(),
     val teleportRequest: Pair<Long, WalkWaypoint>? = null
 )
@@ -95,16 +96,16 @@ enum class WalkWaypoint(val x: Float, val z: Float, val yaw: Float, val pitch: F
     GRANDPA(x = 1.15f, z = -1.2f, yaw = 38f, pitch = -4f),
     CUSTOMER_BAY(x = 2.4f, z = 2.95f, yaw = 10f, pitch = -10f),
     WORKBENCH(x = -4.2f, z = -1.6f, yaw = -70f, pitch = -8f),
-    DELIVERY_GATE(x = 0.35f, z = 2.65f, yaw = 180f, pitch = -12f)
+    DELIVERY_GATE(x = 0.35f, z = 2.65f, yaw = 180f, pitch = -12f),
+    FUSE_BOX(x = -3.85f, z = -3.15f, yaw = -24f, pitch = 4f)
 }
 
 /**
- * Full-Screen First-Person 3D Walk-Around Garage Simulator ("My Summer Car" style!).
- * - Left thumb virtual joystick: walk freely around Grandpa's 2-bay textured 3D garage
- * - Right side drag: smooth 360° look + pitch
- * - Center reticle automatically focuses any 3D object/car part/Grandpa/customer car in front of you
- * - Animated 3D Grandpa Petrovich, walking outside passersby, Bay #2 rolling-in customer cars & NPCs
- * - Animated First-Person Tool held in your right hand!
+ * Upgraded First-Person 3D Stylized Cartoon Garage Engine:
+ * - Hardware AGSL RuntimeShader post-processing (volumetric bloom, X-Ray scanlines, interference glitches)
+ * - 14 sculpted 3D car body silhouettes + octagonal wheels + contact shadows
+ * - Detailed garage interior (steel rafters, pegboard, stacked spare tires, oil drum, fuse box, oil spills)
+ * - Live 3D comic-book diegetic callout badges + dynamic hazards!
  */
 @Composable
 fun FirstPersonGarageWorld(
@@ -116,19 +117,36 @@ fun FirstPersonGarageWorld(
     modifier: Modifier = Modifier
 ) {
     val textures = remember { CartoonTexturePack() }
+    val shaderEngine = remember { GarageShaderEngine() }
 
-    // Player FPS transform state
+    // Reusable native Paint for sharp comic-book 3D floating callouts
+    val calloutPaint = remember {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = android.graphics.Paint.Align.CENTER
+            isFakeBoldText = true
+            textSize = 36f
+        }
+    }
+    val calloutStrokePaint = remember {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = android.graphics.Paint.Align.CENTER
+            isFakeBoldText = true
+            textSize = 36f
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 8f
+            color = android.graphics.Color.rgb(18, 22, 32)
+        }
+    }
+
     var playerX by remember { mutableFloatStateOf(WalkWaypoint.CENTER.x) }
     var playerZ by remember { mutableFloatStateOf(WalkWaypoint.CENTER.z) }
     var playerYaw by remember { mutableFloatStateOf(WalkWaypoint.CENTER.yaw) }
     var playerPitch by remember { mutableFloatStateOf(WalkWaypoint.CENTER.pitch) }
     var walkBob by remember { mutableFloatStateOf(0f) }
 
-    // Left thumb joystick vector (-1..1)
     var joyX by remember { mutableFloatStateOf(0f) }
     var joyY by remember { mutableFloatStateOf(0f) }
 
-    // World animation clocks
     var animTime by remember { mutableFloatStateOf(0f) }
     var crankPhase by remember { mutableFloatStateOf(0f) }
     var hoodAngle by remember { mutableFloatStateOf(0f) }
@@ -138,6 +156,7 @@ fun FirstPersonGarageWorld(
     var gate2Open by remember { mutableFloatStateOf(0f) }
     var deliveryRoll by remember { mutableFloatStateOf(0f) }
     var toolSwing by remember { mutableFloatStateOf(0f) }
+    var calloutAge by remember { mutableFloatStateOf(99f) }
     var movedNotified by remember { mutableStateOf(false) }
 
     var latestSnap by remember { mutableStateOf(snapshot) }
@@ -146,7 +165,6 @@ fun FirstPersonGarageWorld(
     val hitBoxes = remember { mutableListOf<TargetHitBox>() }
     var lastReportedFocus by remember { mutableStateOf<FocusedTarget?>(null) }
 
-    // Smooth quick-walk waypoint jump if user taps a quick-cam/walk shortcut
     LaunchedEffect(snapshot.teleportRequest?.first) {
         snapshot.teleportRequest?.second?.let { wp ->
             playerX = wp.x
@@ -156,23 +174,20 @@ fun FirstPersonGarageWorld(
         }
     }
 
-    // Trigger car roll-in when a brand new car enters Bay #1!
     LaunchedEffect(snapshot.car?.id) {
-        if (snapshot.car != null) {
-            bay1Roll = 0f
-        }
+        if (snapshot.car != null) bay1Roll = 0f
     }
 
-    // Trigger first-person hand tool swing animation!
     LaunchedEffect(snapshot.toolSwingNonce) {
-        if (snapshot.toolSwingNonce != 0L) {
-            toolSwing = 1f
-        }
+        if (snapshot.toolSwingNonce != 0L) toolSwing = 1f
     }
 
-    // Reset delivery animation when a new parts delivery starts!
     LaunchedEffect(snapshot.activeDelivery?.id) {
         deliveryRoll = 0f
+    }
+
+    LaunchedEffect(snapshot.worldCallout?.id) {
+        if (snapshot.worldCallout != null) calloutAge = 0f
     }
 
     // 60 FPS Simulation & Movement Loop
@@ -185,6 +200,7 @@ fun FirstPersonGarageWorld(
                 val dt = if (lastNs == 0L) 0.016f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNs = ns
                 animTime += dt
+                calloutAge += dt
                 fpsFrames++
                 fpsTimer += dt
                 if (fpsTimer >= 0.5f) {
@@ -193,10 +209,15 @@ fun FirstPersonGarageWorld(
                     fpsTimer = 0f
                 }
 
-                // Move player according to joystick & camera yaw
+                val s = latestSnap
+                // Oil spill hazard makes walking slippery/slower near center!
+                val oilSlow = if (s.activeHazard?.type == GarageHazardType.OIL_SPILL &&
+                    hypot((playerX - 0.5f).toDouble(), (playerZ - 1.4f).toDouble()) < 1.9
+                ) 0.48f else 1.0f
+
                 val moveMag = hypot(joyX.toDouble(), joyY.toDouble()).toFloat()
                 if (moveMag > 0.08f) {
-                    val speed = 3.25f * dt
+                    val speed = 3.25f * oilSlow * dt
                     val yawRad = playerYaw * (PI.toFloat() / 180f)
                     val fwdX = sin(yawRad)
                     val fwdZ = -cos(yawRad)
@@ -214,7 +235,6 @@ fun FirstPersonGarageWorld(
                     }
                 }
 
-                val s = latestSnap
                 val goalHood = if (s.car?.hoodOpen == true) 62f else 0f
                 hoodAngle += (goalHood - hoodAngle) * (dt * 6f).coerceAtMost(1f)
 
@@ -251,7 +271,6 @@ fun FirstPersonGarageWorld(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // FULL-SCREEN 3D CANVAS (Drag anywhere to look 360°, tap directly to interact!)
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -273,6 +292,11 @@ fun FirstPersonGarageWorld(
         ) {
             val s = latestSnap
             val gfx = s.graphics
+            val powerOutage = s.activeHazard?.type == GarageHazardType.POWER_OUTAGE
+            val radioStatic = s.activeHazard?.type == GarageHazardType.SCANNER_STATIC
+            val stillDanger = s.activeHazard?.type == GarageHazardType.STILL_OVERPRESSURE
+            val oilSpill = s.activeHazard?.type == GarageHazardType.OIL_SPILL
+
             val eyeY = 1.62f + sin(walkBob) * 0.045f
             val cam = FpsCamera(
                 pos = Vec3(playerX, eyeY, playerZ),
@@ -283,12 +307,12 @@ fun FirstPersonGarageWorld(
                 fovScale = gfx.fovScale
             )
 
-            drawSkyAndGarageCeiling(s.scannerActive)
+            drawSkyAndGarageCeiling(s.scannerActive, powerOutage, animTime)
 
-            val quads = ArrayList<ProjectedQuad>(360)
-            val hits = ArrayList<TargetHitBox>(56)
+            val quads = ArrayList<ProjectedQuad>(520)
+            val hits = ArrayList<TargetHitBox>(64)
 
-            // 1. Textured 2-Bay 3D Garage Room (styled by active Property & Renovation Stage!)
+            // 1. Detailed 2-Bay 3D Garage Room + Fuse Box + Oil Spill + Decor Props!
             buildGarageRoom3D(
                 quads = quads,
                 hits = hits,
@@ -299,6 +323,9 @@ fun FirstPersonGarageWorld(
                 gate2Open = gate2Open,
                 animTime = animTime,
                 scannerActive = s.scannerActive,
+                powerOutage = powerOutage,
+                stillOverpressure = stillDanger,
+                oilSpillActive = oilSpill,
                 property = s.activeProperty,
                 propertySpec = s.propertySpec
             )
@@ -306,7 +333,7 @@ fun FirstPersonGarageWorld(
             // 1b. Installed Business Equipment Props in 3D!
             buildPropertyEquipment3D(quads, hits, cam, textures, s.activeProperty, animTime)
 
-            // 2. Walking Strolling Neighbor Outside Garage Doorway (controlled by Graphics Settings)
+            // 2. Strolling Neighbor Outside Garage Doorway
             if (gfx.streetNpcEnabled && gfx.quality != GraphicsQuality.LOW) {
                 val streetWalkX = sin(animTime * 0.35f) * 4.5f
                 val streetFacing = if (cos(animTime * 0.35f) >= 0f) 90f else -90f
@@ -326,7 +353,7 @@ fun FirstPersonGarageWorld(
                 )
             }
 
-            // 2b. Hired 3D Staff Workers walking/working inside your property!
+            // 2b. Hired 3D Staff Workers
             if (s.hiredWorkers.isNotEmpty()) {
                 buildHiredWorkers3D(
                     quads = quads,
@@ -340,7 +367,7 @@ fun FirstPersonGarageWorld(
                 )
             }
 
-            // 2c. 3D Parts Delivery Truck OR Courier Person + Glowing Crate at Gate!
+            // 2c. 3D Parts Delivery Truck OR Courier + Glowing Crate
             val delivery = s.activeDelivery
             if (delivery != null) {
                 buildPartsDelivery3D(
@@ -356,7 +383,7 @@ fun FirstPersonGarageWorld(
                 )
             }
 
-            // 3. Articulated Walking 3D GRANDPA PETROVICH inside the garage!
+            // 3. Articulated Walking 3D GRANDPA PETROVICH!
             val grandpaPatrolAngle = animTime * 0.45f
             val gpX = 0.65f + cos(grandpaPatrolAngle) * 1.15f
             val gpZ = -2.35f + sin(grandpaPatrolAngle * 0.7f) * 0.55f
@@ -382,10 +409,10 @@ fun FirstPersonGarageWorld(
                 target = FocusedTarget.Grandpa
             )
 
-            // 4. Bay #1: Player's Full-Detail 3D Project Car (Rolls in from gate -> parks on Lift!)
+            // 4. Bay #1: Sculpted 14-Silhouette 3D Project Car!
             if (s.car != null) {
                 val carZ = -0.35f + (1f - bay1Roll) * 6.2f
-                buildProjectCar3D(
+                buildSculptedProjectCar3D(
                     quads = quads, hits = hits, cam = cam, tex = textures,
                     car = s.car, state = s,
                     centerX = -1.75f, centerZ = carZ,
@@ -399,7 +426,7 @@ fun FirstPersonGarageWorld(
             if (cust != null && bay2Roll > 0.03f) {
                 val cCarZ = 0.2f + (1f - bay2Roll) * 6.4f
                 buildCustomerCarAndNpc3D(
-                    quads = quads, hits = hits, cam = cam, tex = textures,
+                    quads = quads, hits = hits, cam = cam,
                     cust = cust,
                     centerX = 2.65f, centerZ = cCarZ,
                     parked = bay2Roll > 0.90f && !cust.leaving,
@@ -408,10 +435,11 @@ fun FirstPersonGarageWorld(
                 )
             }
 
-            // Sort all 3D polygons far-to-near (X-Ray broken defects always on top!)
+            // Sort far-to-near (X-Ray broken defects always on top)
             quads.sortWith(compareBy<ProjectedQuad> { it.isXrayOverlay }.thenByDescending { it.depth })
 
             val path = Path()
+            val highOrUltra = gfx.quality == GraphicsQuality.HIGH || gfx.quality == GraphicsQuality.ULTRA
             for (q in quads) {
                 if (q.points.size < 3) continue
                 path.reset()
@@ -419,26 +447,31 @@ fun FirstPersonGarageWorld(
                 for (i in 1 until q.points.size) path.lineTo(q.points[i].x, q.points[i].y)
                 path.close()
 
-                // Base cel-shaded color
+                // Base 4-band dual-light cel color
                 drawPath(path, color = q.fillColor, style = Fill)
 
-                // Custom procedural cartoon bitmap texture layer (respects GraphicsSettings!)
+                // Procedural cartoon bitmap / metallic / chameleon texture layer
                 if (q.textureBrush != null && gfx.texturesEnabled && gfx.quality != GraphicsQuality.LOW) {
                     drawPath(path, brush = q.textureBrush, alpha = q.textureAlpha, style = Fill)
                 }
 
-                // Glossy cartoon highlight streak (High & Ultra quality)
-                if (q.specular && q.points.size >= 4 && (gfx.quality == GraphicsQuality.HIGH || gfx.quality == GraphicsQuality.ULTRA)) {
+                // Stylized Comic-Book Cross-Hatching on deeply shadowed surfaces (Ultra/High + Shaders!)
+                if (q.isShadedSide && gfx.shadersEnabled && highOrUltra) {
+                    drawPath(path, brush = textures.comicHatchBrush, alpha = 0.32f, style = Fill)
+                }
+
+                // Glossy cartoon specular reflection streak + Fresnel rim edge!
+                if (q.specular && q.points.size >= 4 && highOrUltra) {
                     drawLine(
-                        color = Color.White.copy(alpha = 0.26f),
+                        color = Color.White.copy(alpha = if (q.rimGlow) 0.38f else 0.24f),
                         start = Offset((q.points[0].x + q.points[1].x) * 0.5f, (q.points[0].y + q.points[1].y) * 0.5f),
                         end = Offset((q.points[0].x + q.points[2].x) * 0.5f, (q.points[0].y + q.points[2].y) * 0.5f),
-                        strokeWidth = 3f,
+                        strokeWidth = if (q.rimGlow) 4f else 3f,
                         cap = StrokeCap.Round
                     )
                 }
 
-                // Crisp animated-movie ink outline (respects GraphicsSettings!)
+                // Crisp comic-book ink outline
                 if (gfx.outlinesEnabled && q.outlineColor != null && q.outlineWidth > 0f) {
                     drawPath(
                         path = path,
@@ -448,22 +481,51 @@ fun FirstPersonGarageWorld(
                 }
             }
 
-            // Floating Emerald Moonshine Vapor overlay when scanner is active!
+            // Floating Emerald Moonshine Vapor particles
             if (s.scannerActive && gfx.particlesEnabled) {
-                val pCount = if (gfx.quality == GraphicsQuality.ULTRA) 16 else 10
+                val pCount = if (gfx.quality == GraphicsQuality.ULTRA) 18 else 11
                 for (i in 0..pCount) {
                     val ph = (animTime * 0.75f + i * 0.17f) % 1f
-                    val vx = size.width * (0.15f + 0.70f * ((i * 31) % 100) / 100f) + sin(animTime * 3f + i) * 20f
+                    val vx = size.width * (0.14f + 0.72f * ((i * 31) % 100) / 100f) + sin(animTime * 3f + i) * 20f
                     val vy = size.height * (0.85f - ph * 0.70f)
                     drawCircle(
-                        color = Color(0xFF2CE8B3).copy(alpha = (1f - ph) * 0.30f),
+                        color = Color(0xFF2CE8B3).copy(alpha = (1f - ph) * 0.32f),
                         radius = (14f + (i % 4) * 7f) * (1f - ph * 0.35f),
                         center = Offset(vx, vy)
                     )
                 }
             }
 
-            // Draw FIRST-PERSON HELD TOOL in bottom-right hand!
+            // 6. HARDWARE AGSL SHADER POST-PROCESSING (Bloom, Vignette, X-Ray Scanlines, Power Flicker, Glitch Static!)
+            shaderEngine.drawPostProcessing(
+                scope = this,
+                timeSec = animTime,
+                scannerActive = s.scannerActive,
+                powerOutage = powerOutage,
+                radioStatic = radioStatic,
+                shadersEnabled = gfx.shadersEnabled,
+                ultraQuality = gfx.quality == GraphicsQuality.ULTRA
+            )
+
+            // 7. Projected 3D Diegetic Comic-Book Callout ("КЛАЦ!", "ВЖЖЖ!", "ИДЕАЛЬНО ×3!")
+            val callout = s.worldCallout
+            if (callout != null && calloutAge < 1.35f) {
+                val p3d = cam.projectWorldPoint(Vec3(callout.worldX, callout.worldY + calloutAge * 0.65f, callout.worldZ))
+                val screenPos = p3d ?: Offset(size.width * 0.5f, size.height * 0.42f - calloutAge * 85f)
+                val alphaInt = ((1f - calloutAge / 1.35f).coerceIn(0f, 1f) * 255).toInt()
+                val rawCol = Color(callout.colorHex)
+                calloutStrokePaint.alpha = alphaInt
+                calloutPaint.color = android.graphics.Color.argb(
+                    alphaInt,
+                    (rawCol.red * 255).toInt(),
+                    (rawCol.green * 255).toInt(),
+                    (rawCol.blue * 255).toInt()
+                )
+                drawContext.canvas.nativeCanvas.drawText(callout.text, screenPos.x, screenPos.y, calloutStrokePaint)
+                drawContext.canvas.nativeCanvas.drawText(callout.text, screenPos.x, screenPos.y, calloutPaint)
+            }
+
+            // 8. Draw FIRST-PERSON HELD TOOL in bottom-right hand
             drawFirstPersonHeldTool(
                 tool = s.equippedTool,
                 walkBob = walkBob,
@@ -471,19 +533,18 @@ fun FirstPersonGarageWorld(
                 animTime = animTime
             )
 
-            // Find what the CENTER CROSSHAIR RETICLE is aiming at (within 5.4m reach)
+            // Center Crosshair Reticle
             val centerX = size.width * 0.5f
             val centerY = size.height * 0.5f
             val focused = hits
                 .filter {
                     centerX in (it.minX - 24f)..(it.maxX + 24f) &&
                         centerY in (it.minY - 24f)..(it.maxY + 24f) &&
-                        it.worldDist < 5.4f
+                        it.worldDist < 5.6f
                 }
                 .minByOrNull { it.depth }
                 ?.target
 
-            // Draw crisp cartoon center crosshair reticle
             val reticleCol = if (focused != null) Color(0xFFFFC145) else Color.White.copy(alpha = 0.72f)
             val reticleR = if (focused != null) 11f else 6f
             drawCircle(color = Color(0xFF141822), radius = reticleR + 2.5f, center = Offset(centerX, centerY), style = Stroke(3f))
@@ -499,7 +560,7 @@ fun FirstPersonGarageWorld(
             }
         }
 
-        // FLOATING CARTOON VIRTUAL JOYSTICK (Bottom-Left) tuned for Portrait one-thumb reach!
+        // FLOATING CARTOON VIRTUAL JOYSTICK (Bottom-Left)
         VirtualWalkJoystick(
             onMove = { x, y -> joyX = x; joyY = y },
             modifier = Modifier
@@ -520,10 +581,10 @@ private fun VirtualWalkJoystick(
 
     Box(
         modifier = modifier
-            .size(116.dp)
+            .size(114.dp)
             .clip(CircleShape)
-            .background(Color(0xFF141822).copy(alpha = 0.48f))
-            .border(2.5.dp, Color(0xFFFFB020).copy(alpha = 0.65f), CircleShape)
+            .background(Color(0xFF121622).copy(alpha = 0.50f))
+            .border(2.2.dp, Color(0xFFFFB020).copy(alpha = 0.68f), CircleShape)
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragEnd = {
@@ -551,34 +612,49 @@ private fun VirtualWalkJoystick(
             },
         contentAlignment = Alignment.Center
     ) {
-        // Inner plush cartoon thumb knob
         Box(
             modifier = Modifier
                 .offset { IntOffset((knobX * 0.52f).roundToInt(), (knobY * 0.52f).roundToInt()) }
                 .size(48.dp)
                 .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(
-                        listOf(Color(0xFFFFD166), Color(0xFFFF9F1C))
-                    )
-                )
-                .border(2.5.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                .background(Brush.radialGradient(listOf(Color(0xFFFFD86B), Color(0xFFFF961A))))
+                .border(2.5.dp, Color.White.copy(alpha = 0.78f), CircleShape)
         )
     }
 }
 
-private fun DrawScope.drawSkyAndGarageCeiling(scannerActive: Boolean) {
-    // Sunny stylized cartoon sky visible through open gates + warm garage ceiling above
+private fun DrawScope.drawSkyAndGarageCeiling(scannerActive: Boolean, powerOutage: Boolean, animTime: Float) {
     drawRect(
         brush = Brush.verticalGradient(
             listOf(
-                if (scannerActive) Color(0xFF0A2424) else Color(0xFF1F2738),
-                if (scannerActive) Color(0xFF123C38) else Color(0xFF426A99),
-                Color(0xFF232B3A)
+                when {
+                    scannerActive -> Color(0xFF072222)
+                    powerOutage -> Color(0xFF0F131E)
+                    else -> Color(0xFF1A2336)
+                },
+                when {
+                    scannerActive -> Color(0xFF113C38)
+                    powerOutage -> Color(0xFF1D283E)
+                    else -> Color(0xFF4C80B8)
+                },
+                Color(0xFF202838)
             )
         ),
         size = size
     )
+    // Soft stylized cartoon sun glow in the sky behind the open gate
+    if (!scannerActive && !powerOutage) {
+        val sunX = size.width * (0.72f + sin(animTime * 0.08f) * 0.04f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                listOf(Color(0xFFFFE599).copy(alpha = 0.35f), Color.Transparent),
+                center = Offset(sunX, size.height * 0.24f),
+                radius = size.width * 0.34f
+            ),
+            radius = size.width * 0.34f,
+            center = Offset(sunX, size.height * 0.24f)
+        )
+    }
 }
 
 private fun buildGarageRoom3D(
@@ -591,6 +667,9 @@ private fun buildGarageRoom3D(
     gate2Open: Float,
     animTime: Float,
     scannerActive: Boolean,
+    powerOutage: Boolean,
+    stillOverpressure: Boolean,
+    oilSpillActive: Boolean,
     property: OwnedProperty,
     propertySpec: PropertySpec
 ) {
@@ -621,16 +700,29 @@ private fun buildGarageRoom3D(
         }
     }
 
-    // Outside Sunny Street strip beyond the garage gates (z = 6..9.5)
+    // Outside Sunny Street + Green Lawn + Stylized Fence + Cartoon Trees beyond open gates!
     addWorldQuad(
         quads, null, cam,
-        Vec3(-7f, -0.02f, 9.5f), Vec3(7f, -0.02f, 9.5f), Vec3(7f, -0.02f, 5.8f), Vec3(-7f, -0.02f, 5.8f),
+        Vec3(-8.5f, -0.02f, 10.5f), Vec3(8.5f, -0.02f, 10.5f), Vec3(8.5f, -0.02f, 5.8f), Vec3(-8.5f, -0.02f, 5.8f),
         baseColor = Color(0xFF5C6B7A),
         outlineColor = null,
         doubleSided = true
     )
+    addWorldQuad(
+        quads, null, cam,
+        Vec3(-10f, -0.01f, 13.5f), Vec3(10f, -0.01f, 13.5f), Vec3(10f, -0.01f, 10.5f), Vec3(-10f, -0.01f, 10.5f),
+        baseColor = Color(0xFF478A56),
+        outlineColor = null,
+        doubleSided = true
+    )
+    // Neighboring garage fence & stylized trees outside
+    addWorldBox(quads, null, cam, 0f, 0.85f, 11.4f, 16f, 1.7f, 0.18f, Color(0xFF7B8FA6), textureBrush = tex.corrugatedGateBrush, textureAlpha = 0.5f, outlineColor = ink)
+    for (tx in floatArrayOf(-5.2f, 5.4f)) {
+        addWorldBox(quads, null, cam, tx, 1.4f, 12.2f, 0.42f, 2.8f, 0.42f, Color(0xFF6B442A), outlineColor = ink)
+        addWorldBox(quads, null, cam, tx, 3.1f, 12.2f, 1.85f, 1.65f, 1.85f, Color(0xFF3FA35C), outlineColor = ink)
+    }
 
-    // 2. Property Back Wall & Side Walls (transforms with renovation & new premises!)
+    // 2. Property Back Wall & Side Walls
     val wallTexAlpha = if (propertySpec.id == "grandpa_garage" && property.renovationStage <= 2) 0.72f else 0.32f
     for (seg in -2..2) {
         val sx0 = seg * 2.4f - 1.2f; val sx1 = sx0 + 2.4f
@@ -666,7 +758,7 @@ private fun buildGarageRoom3D(
         )
     }
 
-    // Garage Ceiling & Overhead Workshop LEDs (more lamps as renovation progresses!)
+    // Garage Ceiling, Steel Rafter Beams & Overhead Workshop LEDs!
     addWorldQuad(
         quads, null, cam,
         Vec3(-6.0f, 4.2f, -4.8f), Vec3(6.0f, 4.2f, -4.8f), Vec3(6.0f, 4.2f, 5.8f), Vec3(-6.0f, 4.2f, 5.8f),
@@ -674,15 +766,18 @@ private fun buildGarageRoom3D(
         outlineColor = null,
         doubleSided = true
     )
-    val lampCol = if (property.renovationStage >= 3) Color(0xFFF0FBFF) else Color(0xFFFFE082)
+    for (bz in floatArrayOf(-3.2f, 0.2f, 3.6f)) {
+        addWorldBox(quads, null, cam, 0f, 4.06f, bz, 11.8f, 0.20f, 0.22f, Color(0xFF374359), outlineColor = ink)
+    }
+    val lampFlicker = if (powerOutage && sin(animTime * 28f) > 0f) Color(0xFF3D4454) else if (property.renovationStage >= 3) Color(0xFFF0FBFF) else Color(0xFFFFE082)
     for (lx in floatArrayOf(-1.75f, 2.65f)) {
-        addWorldBox(quads, null, cam, lx, 3.92f, 0f, 0.95f, 0.16f, 0.32f, lampCol, outlineColor = ink)
+        addWorldBox(quads, null, cam, lx, 3.88f, 0f, 1.05f, 0.14f, 0.34f, lampFlicker, outlineColor = ink)
         if (property.renovationStage >= 2) {
-            addWorldBox(quads, null, cam, lx, 3.92f, -2.6f, 0.95f, 0.14f, 0.28f, lampCol, outlineColor = ink)
+            addWorldBox(quads, null, cam, lx, 3.88f, -2.6f, 1.05f, 0.14f, 0.30f, lampFlicker, outlineColor = ink)
         }
     }
 
-    // Bright Cartoon Wall Signboard matching current Property theme!
+    // Bright Cartoon Wall Signboard + Wall Tool Pegboard!
     addWorldQuad(
         quads, null, cam,
         Vec3(-2.6f, 1.9f, -4.74f), Vec3(-0.6f, 1.9f, -4.74f), Vec3(-0.6f, 3.1f, -4.74f), Vec3(-2.6f, 3.1f, -4.74f),
@@ -690,8 +785,56 @@ private fun buildGarageRoom3D(
         outlineColor = ink, outlineW = 3f,
         doubleSided = true
     )
+    // Tool Pegboard above Workbench on left wall!
+    addWorldBox(quads, hits, cam, -5.90f, 2.05f, -1.6f, 0.08f, 1.10f, 2.35f, Color(0xFF323E54), textureBrush = tex.diamondPlateBrush, textureAlpha = 0.45f, outlineColor = ink, target = FocusedTarget.Workbench)
+    addWorldBox(quads, null, cam, -5.84f, 2.15f, -2.1f, 0.06f, 0.55f, 0.10f, Color(0xFFFFB020), outlineColor = ink)
+    addWorldBox(quads, null, cam, -5.84f, 2.10f, -1.6f, 0.06f, 0.48f, 0.12f, Color(0xFFE65C4F), outlineColor = ink)
+    addWorldBox(quads, null, cam, -5.84f, 2.18f, -1.1f, 0.06f, 0.58f, 0.09f, Color(0xFF8CC5FF), outlineColor = ink)
 
-    // 3. Front Roll-Up Corrugated Gates (z = +5.6) — Bay #1 & Bay #2 animate UP when cars roll in!
+    // Interactive 3D WALL FUSE BOX (Электрощиток — sparks red during POWER_OUTAGE!)
+    val fusePulse = if (powerOutage) 0.5f + 0.5f * sin(animTime * 14f) else 0f
+    val fuseCol = if (powerOutage) lerpColor3D(Color(0xFF607085), Color(0xFFFF384D), fusePulse) else Color(0xFF7B8CA4)
+    addWorldBox(
+        quads, hits, cam,
+        -3.95f, 1.95f, -4.66f,
+        0.58f, 0.72f, 0.22f,
+        color = fuseCol,
+        textureBrush = if (powerOutage) tex.hazardStripeBrush else null,
+        textureAlpha = 0.35f,
+        outlineColor = if (powerOutage) Color(0xFFFFD15C) else ink,
+        outlineW = if (powerOutage) 3.4f else 2.2f,
+        target = FocusedTarget.FuseBox,
+        isXrayOverlay = powerOutage
+    )
+
+    // Interactive 3D IRIDESCENT OIL SPILL PUDDLE on the concrete floor during OIL_SPILL hazard!
+    if (oilSpillActive) {
+        val ox = 0.55f; val oz = 1.40f
+        addWorldQuad(
+            quads, hits, cam,
+            Vec3(ox - 0.95f, 0.025f, oz + 0.85f),
+            Vec3(ox + 0.95f, 0.025f, oz + 0.85f),
+            Vec3(ox + 0.88f, 0.025f, oz - 0.82f),
+            Vec3(ox - 0.82f, 0.025f, oz - 0.85f),
+            baseColor = Color(0xFF1A1E2B),
+            textureBrush = tex.oilSlickBrush,
+            textureAlpha = 0.88f,
+            outlineColor = Color(0xFFFF9633),
+            outlineW = 3.0f,
+            target = FocusedTarget.OilSpill,
+            doubleSided = true,
+            specular = true
+        )
+    }
+
+    // Garage Atmospheric Clutter: Stacked Spare Tires & Red Oil Drum!
+    addWorldBox(quads, null, cam, -5.25f, 0.48f, 2.55f, 0.64f, 0.96f, 0.64f, Color(0xFFC93A3A), outlineColor = ink, specular = true)
+    addWorldBox(quads, null, cam, -5.25f, 0.98f, 2.55f, 0.66f, 0.07f, 0.66f, Color(0xFF28303E), outlineColor = ink)
+    for (ti in 0..2) {
+        addWorldBox(quads, null, cam, 5.20f, 0.16f + ti * 0.28f, -3.55f, 0.72f, 0.25f, 0.72f, Color(0xFF20252F), outlineColor = ink)
+    }
+
+    // 3. Front Roll-Up Corrugated Gates (z = +5.6)
     val gate1Lift = if (bay1Roll < 0.98f) (1f - bay1Roll) * 2.8f + 0.8f else 0.4f
     addWorldBox(
         quads, null, cam,
@@ -714,12 +857,12 @@ private fun buildGarageRoom3D(
         target = FocusedTarget.GarageGate
     )
 
-    // Safety yellow bay stripes around Bay #1 and Bay #2
-    addWorldBox(quads, null, cam, -3.55f, 0.02f, -0.35f, 0.12f, 0.02f, 4.8f, Color(0xFFFFB020), outlineColor = null)
-    addWorldBox(quads, null, cam, 0.05f, 0.02f, -0.35f, 0.12f, 0.02f, 4.8f, Color(0xFFFFB020), outlineColor = null)
-    addWorldBox(quads, null, cam, 4.45f, 0.02f, 0.2f, 0.12f, 0.02f, 4.6f, Color(0xFF2CE8B3), outlineColor = null)
+    // Hazard-striped Safety Bay Borders around Bay #1 and Bay #2
+    addWorldBox(quads, null, cam, -3.55f, 0.02f, -0.35f, 0.14f, 0.02f, 4.8f, Color(0xFFFFB020), textureBrush = tex.hazardStripeBrush, textureAlpha = 0.75f, outlineColor = null)
+    addWorldBox(quads, null, cam, 0.05f, 0.02f, -0.35f, 0.14f, 0.02f, 4.8f, Color(0xFFFFB020), textureBrush = tex.hazardStripeBrush, textureAlpha = 0.75f, outlineColor = null)
+    addWorldBox(quads, null, cam, 4.45f, 0.02f, 0.2f, 0.14f, 0.02f, 4.6f, Color(0xFF2CE8B3), outlineColor = null)
 
-    // 4. Bay #1 Hydraulic Lift Posts & Interactive Lift Control Lever!
+    // 4. Bay #1 Hydraulic Lift Posts & Interactive Lift Control Lever
     for (side in floatArrayOf(-3.45f, -0.05f)) {
         addWorldBox(
             quads, if (side > -1f) hits else null, cam,
@@ -734,7 +877,6 @@ private fun buildGarageRoom3D(
         val armX = if (side < -1.75f) side + 0.56f else side - 0.56f
         addWorldBox(quads, null, cam, armX, 0.14f + liftHeight, -0.35f, 0.96f, 0.10f, 1.95f, Color(0xFF4C5973), outlineColor = ink)
     }
-    // Glowing green/amber Lift Control Box on right post
     addWorldBox(
         quads, hits, cam,
         0.10f, 1.35f, -0.15f,
@@ -744,7 +886,7 @@ private fun buildGarageRoom3D(
         target = FocusedTarget.LiftLever
     )
 
-    // 5. Wooden Tool Workbench along Left Wall (x = -5.2)
+    // 5. Wooden Tool Workbench along Left Wall
     addWorldBox(
         quads, hits, cam,
         -5.25f, 0.90f, -1.6f,
@@ -757,347 +899,27 @@ private fun buildGarageRoom3D(
     )
     addWorldBox(quads, hits, cam, -5.25f, 0.44f, -2.85f, 0.16f, 0.86f, 0.16f, Color(0xFF475570), outlineColor = ink, target = FocusedTarget.Workbench)
     addWorldBox(quads, hits, cam, -5.25f, 0.44f, -0.35f, 0.16f, 0.86f, 0.16f, Color(0xFF475570), outlineColor = ink, target = FocusedTarget.Workbench)
-    // Bright Red Tool Chest on workbench
     addWorldBox(quads, hits, cam, -5.20f, 1.24f, -2.2f, 0.56f, 0.52f, 0.95f, Color(0xFFD93B48), outlineColor = ink, target = FocusedTarget.Workbench, specular = true)
 
-    // 6. Grandpa's Copper Moonshine Still in Back-Right Corner!
-    val stX = 3.85f; val stZ = -3.65f
-    addWorldBox(quads, hits, cam, stX, 0.56f, stZ, 0.92f, 1.05f, 0.92f, Color(0xFFE07634), outlineColor = ink, outlineW = 2.8f, target = FocusedTarget.MoonshineStill, specular = true)
+    // 6. Grandpa's Copper Moonshine Still in Back-Right Corner (shakes & glows on STILL_OVERPRESSURE!)
+    val shake = if (stillOverpressure) sin(animTime * 42f) * 0.05f else 0f
+    val stX = 3.85f + shake; val stZ = -3.65f
+    val copperCol = if (stillOverpressure) Color(0xFFFF5242) else Color(0xFFE07634)
+    addWorldBox(quads, hits, cam, stX, 0.56f, stZ, 0.92f, 1.05f, 0.92f, copperCol, outlineColor = if (stillOverpressure) Color(0xFFFFD15C) else ink, outlineW = 2.8f, target = FocusedTarget.MoonshineStill, specular = true)
     addWorldBox(quads, hits, cam, stX, 1.28f, stZ, 0.56f, 0.42f, 0.56f, Color(0xFFF29A4E), outlineColor = ink, target = FocusedTarget.MoonshineStill, specular = true)
-    val jarCol = if (scannerActive) Color(0xFF34F5C0) else Color(0xFF28CFA2)
+    val jarCol = if (scannerActive || stillOverpressure) Color(0xFF34F5C0) else Color(0xFF28CFA2)
     addWorldBox(quads, hits, cam, stX - 0.62f, 0.46f, stZ + 0.35f, 0.42f, 0.72f, 0.42f, jarCol, outlineColor = ink, target = FocusedTarget.MoonshineStill, specular = true)
-    val ph = (animTime * 1.1f) % 1f
+    val ph = (animTime * (if (stillOverpressure) 2.6f else 1.1f)) % 1f
     addWorldBox(
         quads, null, cam,
         stX - 0.62f + sin(animTime * 3.5f) * 0.12f,
-        0.92f + ph * 1.1f,
+        0.92f + ph * 1.3f,
         stZ + 0.35f,
-        0.18f, 0.18f, 0.18f,
-        Color(0xFF32F2BA).copy(alpha = (1f - ph) * 0.9f),
+        if (stillOverpressure) 0.28f else 0.18f,
+        if (stillOverpressure) 0.28f else 0.18f,
+        if (stillOverpressure) 0.28f else 0.18f,
+        (if (stillOverpressure) Color(0xFFFFD15C) else Color(0xFF32F2BA)).copy(alpha = (1f - ph) * 0.9f),
         outlineColor = null
-    )
-}
-
-private data class CarBodyDims(
-    val len: Float,
-    val wid: Float,
-    val bh: Float,
-    val cabLen: Float,
-    val cabH: Float,
-    val cabZOff: Float,
-    val groundY: Float
-)
-
-private fun buildProjectCar3D(
-    quads: MutableList<ProjectedQuad>,
-    hits: MutableList<TargetHitBox>,
-    cam: FpsCamera,
-    tex: CartoonTexturePack,
-    car: CarProject,
-    state: FirstPersonWorldSnapshot,
-    centerX: Float,
-    centerZ: Float,
-    hoodAngleDeg: Float,
-    liftHeight: Float,
-    animTime: Float,
-    crankPhase: Float
-) {
-    val spec = GameCatalog.specById(car.specId)
-    val partMap = car.parts.associateBy { it.partType }
-    val tuning = car.tuning
-    val isXray = state.scannerActive
-    val ink = if (isXray) Color(0xFF2CE8B3).copy(alpha = 0.5f) else Color(0xFF141822)
-
-    val bodyPart = partMap[PartType.BODY_RUST_PANELS]
-    val floorPart = partMap[PartType.FLOOR_PAN]
-    val sillsPart = partMap[PartType.SIDE_SILLS]
-    val rustLevel = car.rustLevel
-    val floorHoles = car.floorHoleLevel
-
-    val dims = when (spec.bodyStyle) {
-        BodyStyle.REAR_BOX_PYRIK -> CarBodyDims(3.25f, 1.56f, 0.62f, 1.58f, 0.58f, -0.05f, 0.38f)
-        BodyStyle.CLASSIC_SEDAN -> CarBodyDims(3.85f, 1.66f, 0.60f, 1.78f, 0.58f, -0.18f, 0.38f)
-        BodyStyle.WEDGE_HATCH -> CarBodyDims(3.70f, 1.64f, 0.56f, 1.98f, 0.55f, -0.35f, 0.36f)
-        BodyStyle.LIFTED_SUV -> CarBodyDims(3.55f, 1.72f, 0.68f, 2.05f, 0.68f, -0.25f, 0.50f)
-        BodyStyle.LONG_VOLGA -> CarBodyDims(4.25f, 1.74f, 0.58f, 1.88f, 0.58f, -0.22f, 0.38f)
-        BodyStyle.EURO_HATCH -> CarBodyDims(3.68f, 1.68f, 0.58f, 2.05f, 0.58f, -0.32f, 0.37f)
-        BodyStyle.MODERN_LIFTBACK -> CarBodyDims(4.15f, 1.76f, 0.56f, 2.08f, 0.56f, -0.20f, 0.35f)
-    }
-    val (len, wid, bh, cabLen, cabH, cabZOff, groundY) = dims
-
-    val vib = if (state.engineRunning) sin(animTime * (26f + state.engineRpm * 0.01f)) * 0.012f else 0f
-    val carBaseY = groundY + tuning.stance.heightOffset + liftHeight + vib
-    val bodyY = carBaseY + bh * 0.5f
-    val extAlpha = if (isXray) 0.24f else 1f
-
-    val rawPaint = Color(tuning.paintHex)
-    val bodyCol = when (bodyPart?.workStage ?: 3) {
-        0 -> lerpColor3D(rawPaint, Color(0xFF8C4624), (rustLevel * 0.65f).coerceIn(0f, 0.72f))
-        1 -> Color(0xFFA2AEBD)
-        2 -> Color(0xFFDDE3EC)
-        else -> rawPaint
-    }.copy(alpha = extAlpha)
-
-    val rustBrush = if ((bodyPart?.workStage ?: 0) == 0 && rustLevel > 0.2f && !isXray) tex.rustOverlayBrush else null
-    val bodyGloss = (bodyPart?.workStage ?: 0) >= 3
-
-    val rearLen = len * 0.61f
-    val rearZ = centerZ - (len * 0.5f) + rearLen * 0.5f
-    val bayFrontZ = rearZ + rearLen * 0.5f
-    val bayLen = len - rearLen
-
-    // Rear & mid car body with custom procedural rust texture when rusty!
-    addWorldBox(
-        quads, hits, cam,
-        centerX, bodyY, rearZ, wid, bh, rearLen,
-        color = bodyCol,
-        textureBrush = rustBrush,
-        textureAlpha = (rustLevel * 0.85f).coerceIn(0f, 0.85f),
-        outlineColor = ink, outlineW = 2.6f,
-        target = FocusedTarget.CarPart(PartType.BODY_RUST_PANELS, "Кузов и ЛКП", "Зачистить / покрасить кузов"),
-        specular = bodyGloss
-    )
-
-    // Front fenders flanking open engine bay
-    val fenderW = 0.22f
-    val fenderZ = bayFrontZ + bayLen * 0.5f
-    for (side in floatArrayOf(-1f, 1f)) {
-        addWorldBox(
-            quads, null, cam,
-            centerX + side * (wid * 0.5f - fenderW * 0.5f), bodyY, fenderZ,
-            fenderW, bh, bayLen,
-            color = bodyCol, textureBrush = rustBrush, textureAlpha = 0.65f,
-            outlineColor = ink, specular = bodyGloss
-        )
-    }
-    // Front grille
-    addWorldBox(quads, null, cam, centerX, bodyY - 0.03f, centerZ + len * 0.5f - 0.06f, wid - fenderW * 1.5f, bh * 0.84f, 0.12f, Color(0xFF283040).copy(alpha = extAlpha), outlineColor = ink)
-
-    // Cabin roof + windshield
-    val cabY = carBaseY + bh + cabH * 0.48f
-    addWorldBox(
-        quads, hits, cam,
-        centerX, cabY, centerZ + cabZOff,
-        wid * 0.86f, cabH, cabLen,
-        color = bodyCol, textureBrush = rustBrush, textureAlpha = 0.45f,
-        outlineColor = ink, outlineW = 2.5f,
-        target = FocusedTarget.CarPart(PartType.BODY_RUST_PANELS, "Кузов и крыша", "Обработать кузов"),
-        specular = bodyGloss
-    )
-    val winPart = partMap[PartType.WINDSHIELD_TRIM]
-    if (winPart?.installed != false) {
-        val glassCol = (if (tuning.hasTintedGlass) Color(0xFF151A26) else Color(0xFF8BD8F2)).copy(alpha = if (isXray) 0.18f else 0.90f)
-        addWorldBox(
-            quads, hits, cam,
-            centerX, cabY, centerZ + cabZOff + cabLen * 0.51f,
-            wid * 0.76f, cabH * 0.68f, 0.05f,
-            color = glassCol, outlineColor = ink,
-            target = FocusedTarget.CarPart(PartType.WINDSHIELD_TRIM, "Лобовое стекло", "Снять / заменить"),
-            specular = true
-        )
-    }
-
-    // Racing stripes & Spoiler
-    if (tuning.hasRacingStripes && !isXray) {
-        for (sx in floatArrayOf(-0.18f, 0.18f)) {
-            addWorldBox(quads, null, cam, centerX + sx, carBaseY + bh + cabH + 0.01f, centerZ + cabZOff, 0.13f, 0.02f, cabLen * 0.82f, Color(tuning.stripeHex), outlineColor = null)
-        }
-    }
-    if (tuning.hasSpoiler) {
-        val spZ = centerZ - len * 0.44f
-        val spY = carBaseY + bh + 0.24f
-        addWorldBox(quads, null, cam, centerX, spY, spZ, wid * 0.92f, 0.07f, 0.24f, Color(0xFF1E2430).copy(alpha = extAlpha), outlineColor = ink)
-    }
-
-    // Animated Hinged Hood (Aim & click to open/close!)
-    val hoodRad = hoodAngleDeg * (PI.toFloat() / 180f)
-    val hLen = bayLen * 0.95f
-    val hoodMidY = carBaseY + bh + 0.04f + sin(hoodRad) * (hLen * 0.5f)
-    val hoodMidZ = bayFrontZ + cos(hoodRad) * (hLen * 0.5f)
-    addWorldBox(
-        quads, hits, cam,
-        centerX, hoodMidY, hoodMidZ,
-        wid - fenderW * 1.35f, 0.07f, if (hoodAngleDeg > 25f) hLen * 0.35f else hLen,
-        color = bodyCol, textureBrush = rustBrush, textureAlpha = 0.6f,
-        outlineColor = ink, outlineW = 2.4f,
-        target = FocusedTarget.HoodLatch,
-        specular = bodyGloss
-    )
-
-    // Bumper & Headlights
-    val bumperPart = partMap[PartType.FRONT_BUMPER]
-    if (bumperPart?.installed != false) {
-        val bCol = (if ((bumperPart?.condition ?: 100) < 60) Color(0xFF7B5747) else Color(0xFFDCE3EE)).copy(alpha = extAlpha)
-        addWorldBox(
-            quads, hits, cam,
-            centerX, carBaseY + 0.13f, centerZ + len * 0.5f + 0.09f,
-            wid * 1.04f, 0.20f, 0.17f,
-            color = bCol, outlineColor = ink,
-            target = FocusedTarget.CarPart(PartType.FRONT_BUMPER, "Передний бампер", "Открутить / заменить")
-        )
-    }
-    val hlPart = partMap[PartType.HEADLIGHTS]
-    if (hlPart?.installed != false) {
-        val hlCol = when {
-            tuning.hasXenonLights -> Color(0xFFADF4FF)
-            (hlPart?.condition ?: 100) < 60 -> Color(0xFFA89A68)
-            else -> Color(0xFFFFEE88)
-        }.copy(alpha = extAlpha)
-        for (side in floatArrayOf(-1f, 1f)) {
-            addWorldBox(
-                quads, hits, cam,
-                centerX + side * (wid * 0.34f), bodyY + 0.05f, centerZ + len * 0.5f + 0.02f,
-                0.28f, 0.24f, 0.08f,
-                color = hlCol, outlineColor = ink,
-                target = FocusedTarget.CarPart(PartType.HEADLIGHTS, "Фары", "Открутить / заменить"),
-                specular = state.engineRunning
-            )
-        }
-    }
-
-    // UNDERBODY: Rotted Floor Pan with VISIBLE DARK HOLES, Side Sills, Exhaust, Suspension, Brakes, Wheels!
-    val floorCol = when (floorPart?.workStage ?: 0) {
-        0 -> Color(0xFF6B3620)
-        1 -> Color(0xFFA8B5C5)
-        2 -> Color(0xFF232934)
-        else -> Color(0xFF394558)
-    }
-    addWorldBox(
-        quads, hits, cam,
-        centerX, carBaseY - 0.03f, centerZ - 0.15f,
-        wid * 0.84f, 0.07f, len * 0.72f,
-        color = floorCol,
-        textureBrush = if ((floorPart?.workStage ?: 0) == 0) tex.rustOverlayBrush else tex.diamondPlateBrush,
-        textureAlpha = 0.55f,
-        outlineColor = ink,
-        target = FocusedTarget.CarPart(PartType.FLOOR_PAN, "Днище кузова", "Вварить латки / антикор")
-    )
-    if ((floorPart?.workStage ?: 0) == 0 && floorHoles > 0.25f) {
-        val holeCol = Color(0xFF0A0C12)
-        val rustRim = Color(0xFFD94A1E)
-        addWorldBox(quads, hits, cam, centerX - 0.26f, carBaseY - 0.07f, centerZ + 0.12f, 0.38f, 0.02f, 0.48f, holeCol, outlineColor = rustRim, outlineW = 3f, target = FocusedTarget.CarPart(PartType.FLOOR_PAN, "Дыра в днище!", "Взять сварку и заварить!"))
-        addWorldBox(quads, hits, cam, centerX + 0.28f, carBaseY - 0.07f, centerZ - 0.45f, 0.36f, 0.02f, 0.52f, holeCol, outlineColor = rustRim, outlineW = 3f, target = FocusedTarget.CarPart(PartType.FLOOR_PAN, "Дыра в днище!", "Взять сварку и заварить!"))
-    }
-    val sillsCol = when (sillsPart?.workStage ?: 0) {
-        0 -> Color(0xFF7B3B22)
-        1 -> Color(0xFFB3BECA)
-        2 -> Color(0xFF252C38)
-        else -> bodyCol
-    }
-    for (side in floatArrayOf(-1f, 1f)) {
-        addWorldBox(
-            quads, hits, cam,
-            centerX + side * (wid * 0.49f), carBaseY + 0.03f, centerZ - 0.10f,
-            0.14f, 0.14f, len * 0.54f,
-            color = sillsCol, outlineColor = ink,
-            target = FocusedTarget.CarPart(PartType.SIDE_SILLS, "Пороги", "Переварить пороги")
-        )
-    }
-    val exPart = partMap[PartType.EXHAUST_SYSTEM]
-    if (exPart?.installed != false) {
-        val exCol = if (tuning.hasSportExhaust) Color(0xFFE0ECFA) else Color(0xFF8B624E)
-        addWorldBox(
-            quads, hits, cam,
-            centerX + 0.34f, carBaseY - 0.11f, centerZ - 0.45f,
-            if (tuning.hasSportExhaust) 0.15f else 0.10f, 0.10f, len * 0.68f,
-            color = exCol, outlineColor = ink,
-            target = FocusedTarget.CarPart(PartType.EXHAUST_SYSTEM, "Глушитель", "Открутить / заменить")
-        )
-    }
-
-    // 4 Wheels + Brakes + Coil Springs
-    val wheelPart = partMap[PartType.WHEELS_TIRES]
-    val brakePart = partMap[PartType.BRAKE_DISCS]
-    val suspPart = partMap[PartType.SUSPENSION_SPRINGS]
-    val wheelZ = floatArrayOf(centerZ + len * 0.32f, centerZ - len * 0.31f)
-    val wheelXOff = wid * 0.50f + 0.05f
-    val wheelY = 0.35f + liftHeight
-    val rimColor = when (tuning.wheelStyle) {
-        WheelStyle.STOCK -> Color(0xFFC4CCD8)
-        WheelStyle.ALLOY_SPORT -> Color(0xFFEFF6FF)
-        WheelStyle.GOLD_MESH -> Color(0xFFFFC233)
-        WheelStyle.DEEP_DISH -> Color(0xFFFF6842)
-    }
-    for (wz in wheelZ) {
-        for (side in floatArrayOf(-1f, 1f)) {
-            if (suspPart?.installed != false) {
-                addWorldBox(quads, hits, cam, centerX + side * (wid * 0.35f), wheelY + 0.24f, wz, 0.13f, 0.40f, 0.13f, Color(0xFFFF5C38), outlineColor = ink, target = FocusedTarget.CarPart(PartType.SUSPENSION_SPRINGS, "Стойки и пружины", "Открутить / заменить"))
-            }
-            if (brakePart?.installed != false) {
-                addWorldBox(quads, hits, cam, centerX + side * (wheelXOff - 0.14f), wheelY, wz, 0.07f, 0.34f, 0.34f, Color(0xFFC8D2E0), outlineColor = ink, target = FocusedTarget.CarPart(PartType.BRAKE_DISCS, "Тормоза", "Открутить / заменить"))
-            }
-            if (wheelPart?.installed != false) {
-                val tw = if (tuning.wheelStyle == WheelStyle.DEEP_DISH) 0.31f else 0.23f
-                addWorldBox(quads, hits, cam, centerX + side * wheelXOff, wheelY, wz, tw, 0.66f, 0.66f, Color(0xFF21252E).copy(alpha = extAlpha), outlineColor = ink, target = FocusedTarget.CarPart(PartType.WHEELS_TIRES, "Колёса", "Открутить / заменить"))
-                addWorldBox(quads, null, cam, centerX + side * (wheelXOff + 0.02f * side), wheelY, wz, tw + 0.02f, 0.40f, 0.40f, rimColor.copy(alpha = extAlpha), outlineColor = ink, specular = true)
-            }
-        }
-    }
-
-    // ===== 4-LAYER DEEP 3D ENGINE BAY (ALWAYS VISIBLE WHEN HOOD OPEN OR X-RAY SCANNER!) =====
-    if (hoodAngleDeg > 4f || isXray || car.liftRaised) {
-        val engY = carBaseY + 0.24f
-        val engZ = bayFrontZ + bayLen * 0.48f
-
-        addWorldBox(quads, null, cam, centerX, engY - 0.06f, engZ, 0.48f, 0.26f, 0.78f, Color(0xFF475061), textureBrush = tex.carbonEngineBrush, textureAlpha = 0.5f, outlineColor = ink)
-
-        addEnginePart3D(quads, hits, cam, PartType.CRANKSHAFT_BEARINGS, centerX, engY - 0.15f, engZ, 0.18f, 0.14f, 0.72f, Color(0xFFD0DAEB), state, partMap)
-        val pZ = floatArrayOf(-0.24f, -0.08f, 0.08f, 0.24f)
-        val pOff = floatArrayOf(0f, PI.toFloat(), PI.toFloat(), 0f)
-        for (i in 0..3) {
-            val stroke = sin(crankPhase + pOff[i]) * 0.06f
-            addEnginePart3D(quads, hits, cam, PartType.PISTONS_RINGS, centerX, engY + 0.05f + stroke, engZ + pZ[i], 0.13f, 0.13f, 0.13f, Color(0xFFEAF2FF), state, partMap)
-        }
-        addEnginePart3D(quads, hits, cam, PartType.HEAD_GASKET, centerX, engY + 0.13f, engZ, 0.46f, 0.036f, 0.74f, Color(0xFF2CE8B3), state, partMap, brokenCol = Color(0xFFFF3855))
-        addEnginePart3D(quads, hits, cam, PartType.CYLINDER_HEAD, centerX, engY + 0.22f, engZ, 0.46f, 0.14f, 0.74f, Color(0xFFC2CDE0), state, partMap)
-        addEnginePart3D(quads, hits, cam, PartType.CAMSHAFT, centerX, engY + 0.31f, engZ, 0.12f, 0.10f, 0.68f, Color(0xFFF0BE4A), state, partMap)
-        addEnginePart3D(quads, hits, cam, PartType.VALVE_COVER, centerX, engY + 0.37f, engZ, 0.42f, 0.11f, 0.70f, Color(0xFFE84858), state, partMap)
-        for (i in 0..3) {
-            addEnginePart3D(quads, hits, cam, PartType.SPARK_PLUGS, centerX + 0.28f, engY + 0.34f, engZ - 0.22f + i * 0.15f, 0.06f, 0.15f, 0.06f, Color.White, state, partMap, brokenCol = Color(0xFF7B5742))
-        }
-        addEnginePart3D(quads, hits, cam, PartType.RADIATOR, centerX, engY + 0.11f, centerZ + len * 0.5f - 0.22f, 0.94f, 0.40f, 0.11f, Color(0xFF45ADEF), state, partMap)
-        addEnginePart3D(quads, hits, cam, PartType.BATTERY, centerX - 0.46f, engY + 0.16f, engZ + 0.14f, 0.28f, 0.24f, 0.24f, Color(0xFF283142), state, partMap)
-        addEnginePart3D(quads, hits, cam, PartType.ALTERNATOR, centerX + 0.37f, engY + 0.15f, engZ + 0.24f, 0.20f, 0.20f, 0.20f, Color(0xFFC9D5E6), state, partMap)
-        addEnginePart3D(quads, hits, cam, PartType.DRIVE_BELT, centerX + 0.16f, engY + 0.18f, engZ + 0.40f, 0.42f, 0.22f, 0.05f, Color(0xFF252A34), state, partMap, brokenCol = Color(0xFF9E5A2E))
-        addEnginePart3D(quads, hits, cam, PartType.STARTER, centerX - 0.35f, engY + 0.02f, engZ - 0.14f, 0.16f, 0.16f, 0.28f, Color(0xFF93A2B8), state, partMap)
-        if (tuning.hasTurboKit) {
-            addWorldBox(quads, null, cam, centerX - 0.32f, engY + 0.32f, engZ - 0.10f, 0.24f, 0.24f, 0.22f, Color(0xFFA66BFF), outlineColor = ink, specular = true)
-        }
-    }
-}
-
-private fun addEnginePart3D(
-    quads: MutableList<ProjectedQuad>,
-    hits: MutableList<TargetHitBox>,
-    cam: FpsCamera,
-    type: PartType,
-    tx: Float, ty: Float, tz: Float,
-    sx: Float, sy: Float, sz: Float,
-    healthyCol: Color,
-    state: FirstPersonWorldSnapshot,
-    partMap: Map<PartType, PartState>,
-    brokenCol: Color = Color(0xFF9C5438)
-) {
-    val part = partMap[type] ?: return
-    if (!part.installed) return
-    val broken = part.condition < 65
-    val xrayDefect = state.scannerActive && broken
-    val sel = state.selectedPart == type
-    val col = when {
-        xrayDefect -> Color(0xFFFF465E)
-        broken -> brokenCol
-        else -> healthyCol
-    }.copy(alpha = if (state.scannerActive && !broken) 0.35f else 1f)
-
-    addWorldBox(
-        quads, hits, cam,
-        tx, ty, tz, sx, sy, sz,
-        color = col,
-        outlineColor = if (sel || xrayDefect) Color(0xFFFFD15C) else Color(0xFF141822),
-        outlineW = if (sel || xrayDefect) 3.2f else 2.0f,
-        target = FocusedTarget.CarPart(type, type.displayName, "Слой ${type.layer} • ${part.condition}%"),
-        isXrayOverlay = xrayDefect,
-        specular = !broken
     )
 }
 
@@ -1108,7 +930,6 @@ private fun buildCustomerCarAndNpc3D(
     quads: MutableList<ProjectedQuad>,
     hits: MutableList<TargetHitBox>,
     cam: FpsCamera,
-    tex: CartoonTexturePack,
     cust: CustomerBayState,
     centerX: Float,
     centerZ: Float,
@@ -1124,19 +945,29 @@ private fun buildCustomerCarAndNpc3D(
         actionHint = "${cust.job.actionVerb} (${cust.progress}/${cust.job.requiredTaps})"
     )
 
-    // Customer 3D Car Body
-    addWorldBox(quads, hits, cam, centerX, 0.68f, centerZ, 1.62f, 0.58f, 3.55f, bodyCol, outlineColor = ink, outlineW = 2.5f, target = target, specular = true)
-    addWorldBox(quads, null, cam, centerX, 1.24f, centerZ - 0.15f, 1.40f, 0.52f, 1.75f, bodyCol, outlineColor = ink, outlineW = 2.4f, specular = true)
-    addWorldBox(quads, null, cam, centerX, 1.24f, centerZ + 0.74f, 1.24f, 0.36f, 0.05f, Color(0xFF8BD8F2), outlineColor = ink, specular = true)
-    // 4 Wheels
+    addGroundShadow(quads, cam, centerX, centerZ, 1.95f, 3.85f, alpha = 0.36f)
+    addWorldBox(quads, hits, cam, centerX, 0.68f, centerZ, 1.62f, 0.56f, 3.55f, bodyCol, outlineColor = ink, outlineW = 2.5f, target = target, specular = true)
+    addWorldTrapezoid(
+        quads, null, cam,
+        tx = centerX, baseY = 0.96f, tz = centerZ,
+        height = 0.54f,
+        bottomW = 1.46f, bottomFrontZ = 0.72f, bottomBackZ = -1.02f,
+        topW = 1.24f, topFrontZ = 0.36f, topBackZ = -0.78f,
+        color = bodyCol, outlineColor = ink, outlineW = 2.4f, specular = true
+    )
+    // Octagonal Wheels on customer car too!
     for (wz in floatArrayOf(centerZ + 1.1f, centerZ - 1.05f)) {
-        for (side in floatArrayOf(-0.84f, 0.84f)) {
-            addWorldBox(quads, null, cam, centerX + side, 0.34f, wz, 0.22f, 0.62f, 0.62f, Color(0xFF21252E), outlineColor = ink)
-            addWorldBox(quads, null, cam, centerX + side * 1.02f, 0.34f, wz, 0.24f, 0.36f, 0.36f, Color(0xFFD2DCE8), outlineColor = ink)
+        for (side in floatArrayOf(-1f, 1f)) {
+            addWorldWheelOctagon(
+                quads, null, cam,
+                cx = centerX + side * 0.84f, cy = 0.33f, cz = wz,
+                width = 0.22f, outerRadius = 0.33f, rimRadius = 0.19f,
+                tireColor = Color(0xFF21252E), rimColor = Color(0xFFD2DCE8),
+                outlineColor = ink, sideSign = side
+            )
         }
     }
 
-    // Glowing Pulsing 3D Work Hotspot right on the broken part of the Neighbor's Car!
     if (parked) {
         val pulse = 0.85f + 0.22f * sin(animTime * 7f)
         val spotX = when (cust.job.iconType) {
@@ -1164,7 +995,6 @@ private fun buildCustomerCarAndNpc3D(
             isXrayOverlay = true
         )
 
-        // 3D Animated Neighbor Standing Next to Their Car Facing You!
         val npcX = centerX - 1.38f
         val npcZ = centerZ + 0.95f
         val faceYaw = (atan2((playerX - npcX).toDouble(), (playerZ - npcZ).toDouble()) * 180.0 / PI).toFloat()
@@ -1185,9 +1015,6 @@ private fun buildCustomerCarAndNpc3D(
     }
 }
 
-/**
- * Stylized First-Person Cartoon Tool rendered in the player's bottom-right hand!
- */
 private fun DrawScope.drawFirstPersonHeldTool(
     tool: EquippedTool,
     walkBob: Float,
@@ -1203,27 +1030,13 @@ private fun DrawScope.drawFirstPersonHeldTool(
     rotate(degrees = rotDeg, pivot = Offset(baseX, baseY)) {
         when (tool) {
             EquippedTool.WRENCH -> {
-                // Chunky shiny orange-steel cartoon wrench!
-                drawRoundRect(
-                    color = Color(0xFFDCE4F0),
-                    topLeft = Offset(baseX - 18f, baseY - 120f),
-                    size = Size(36f, 165f),
-                    cornerRadius = CornerRadius(14f, 14f)
-                )
-                drawRoundRect(
-                    color = ink,
-                    topLeft = Offset(baseX - 18f, baseY - 120f),
-                    size = Size(36f, 165f),
-                    cornerRadius = CornerRadius(14f, 14f),
-                    style = Stroke(4.5f)
-                )
-                // Wrench jaw head
+                drawRoundRect(color = Color(0xFFDCE4F0), topLeft = Offset(baseX - 18f, baseY - 120f), size = Size(36f, 165f), cornerRadius = CornerRadius(14f, 14f))
+                drawRoundRect(color = ink, topLeft = Offset(baseX - 18f, baseY - 120f), size = Size(36f, 165f), cornerRadius = CornerRadius(14f, 14f), style = Stroke(4.5f))
                 drawCircle(color = Color(0xFFFFB020), radius = 38f, center = Offset(baseX, baseY - 124f))
                 drawCircle(color = ink, radius = 38f, center = Offset(baseX, baseY - 124f), style = Stroke(4.5f))
                 drawCircle(color = Color(0xFF1D2433), radius = 16f, center = Offset(baseX, baseY - 134f))
             }
             EquippedTool.GRINDER -> {
-                // Spinning cartoon Angle Grinder!
                 drawRoundRect(color = Color(0xFFFF6D24), topLeft = Offset(baseX - 24f, baseY - 90f), size = Size(48f, 130f), cornerRadius = CornerRadius(16f, 16f))
                 drawRoundRect(color = ink, topLeft = Offset(baseX - 24f, baseY - 90f), size = Size(48f, 130f), cornerRadius = CornerRadius(16f, 16f), style = Stroke(4.5f))
                 drawCircle(color = Color(0xFFB5C2D4), radius = 46f, center = Offset(baseX - 16f, baseY - 106f))
@@ -1233,7 +1046,6 @@ private fun DrawScope.drawFirstPersonHeldTool(
                 }
             }
             EquippedTool.WELDER -> {
-                // Welding Torch with bright cyan electric arc!
                 drawRoundRect(color = Color(0xFF2E384B), topLeft = Offset(baseX - 18f, baseY - 85f), size = Size(36f, 125f), cornerRadius = CornerRadius(12f, 12f))
                 drawLine(color = Color(0xFFE07634), start = Offset(baseX, baseY - 85f), end = Offset(baseX - 36f, baseY - 148f), strokeWidth = 14f, cap = StrokeCap.Round)
                 if (swing > 0.05f) {
@@ -1242,13 +1054,11 @@ private fun DrawScope.drawFirstPersonHeldTool(
                 }
             }
             EquippedTool.SPRAY_POLISH -> {
-                // Violet Cartoon Spray Gun!
                 drawRoundRect(color = Color(0xFFA66BFF), topLeft = Offset(baseX - 24f, baseY - 105f), size = Size(54f, 62f), cornerRadius = CornerRadius(14f, 14f))
                 drawRoundRect(color = ink, topLeft = Offset(baseX - 24f, baseY - 105f), size = Size(54f, 62f), cornerRadius = CornerRadius(14f, 14f), style = Stroke(4.5f))
                 drawRoundRect(color = Color(0xFFEAF0F8), topLeft = Offset(baseX - 16f, baseY - 45f), size = Size(34f, 75f), cornerRadius = CornerRadius(10f, 10f))
             }
             EquippedTool.SCANNER -> {
-                // Glowing Grandpa's Emerald Moonshine Bottle Sprayer!
                 val glow = 0.7f + 0.3f * sin(animTime * 8f)
                 drawCircle(color = Color(0xFF2CE8B3).copy(alpha = 0.32f * glow), radius = 58f, center = Offset(baseX, baseY - 88f))
                 drawRoundRect(color = Color(0xFF2CE8B3), topLeft = Offset(baseX - 26f, baseY - 122f), size = Size(52f, 118f), cornerRadius = CornerRadius(20f, 20f))

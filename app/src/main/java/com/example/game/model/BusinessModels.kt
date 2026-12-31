@@ -11,8 +11,11 @@ data class GraphicsSettings(
     val qualityName: String = GraphicsQuality.HIGH.name,
     val texturesEnabled: Boolean = true,
     val outlinesEnabled: Boolean = true,
+    val shadersEnabled: Boolean = true,
     val streetNpcEnabled: Boolean = true,
     val particlesEnabled: Boolean = true,
+    val hazardsEnabled: Boolean = true,
+    val miniGamesEnabled: Boolean = true,
     val fovScale: Float = 1.0f,         // 0.78f..1.22f
     val lookSensitivity: Float = 1.0f,  // 0.5f..2.0f
     val showFpsCounter: Boolean = false

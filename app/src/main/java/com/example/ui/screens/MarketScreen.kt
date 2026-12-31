@@ -71,7 +71,9 @@ import com.example.game.model.MarketListing
 import com.example.game.viewmodel.GameViewModel
 import com.example.game.viewmodel.GarageUiState
 import com.example.game.viewmodel.formatRubles
+import com.example.ui.components.CarDetailInspectionDialog
 import com.example.ui.components.JuicyCartoonButton
+import com.example.ui.components.StylizedCarPhotoCanvas
 import com.example.ui.theme.CashGreen
 import com.example.ui.theme.CashGreenDark
 import com.example.ui.theme.CopperOrange
@@ -109,7 +111,9 @@ fun TachkitoPhoneOverlay(
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("ALL") }
+    var inspectedListingId by remember { mutableStateOf<String?>(null) }
     val activeHaggle = ui.listings.firstOrNull { it.id == ui.hagglingListingId }
+    val inspectedListing = ui.listings.firstOrNull { it.id == inspectedListingId }
 
     Box(
         modifier = modifier
@@ -221,10 +225,11 @@ fun TachkitoPhoneOverlay(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 val cats = listOf(
-                                    "ALL" to "Все авто",
-                                    "RU" to "Пырики и ВАЗ",
-                                    "EURO" to "Иномарки 90-х",
-                                    "SKODA" to "Шкоды",
+                                    "ALL" to "Все (${ui.listings.size})",
+                                    "RU" to "ВАЗ и Пырики",
+                                    "VANS" to "Фургоны/4×4",
+                                    "EURO" to "Иномарки и JDM",
+                                    "TOP" to "Топ Тир 3–4",
                                     "FAV" to "Избранное (${ui.favoriteListingIds.size})"
                                 )
                                 cats.forEach { (key, label) ->
@@ -267,9 +272,10 @@ fun TachkitoPhoneOverlay(
                             item.sellerCity.contains(q, ignoreCase = true) ||
                             item.description.contains(q, ignoreCase = true)
                         val matchesCat = when (selectedCategory) {
-                            "RU" -> item.specId in setOf("pyrik_968", "kopeyka_2101", "devyatka_2109", "niva_taiga", "volga_24")
-                            "EURO" -> item.specId in setOf("golfik_2", "audi_bochka")
-                            "SKODA" -> item.specId.startsWith("skoda_")
+                            "RU" -> item.specId in setOf("pyrik_968", "oka_1111", "kopeyka_2101", "devyatka_2109", "volga_24")
+                            "VANS" -> item.specId in setOf("iz_kabluk", "uaz_buhanka", "niva_taiga", "gazel_pickup", "gelik_500")
+                            "EURO" -> item.specId in setOf("golfik_2", "audi_bochka", "bmw_e34", "mark_two", "skoda_oktavka", "skoda_superb")
+                            "TOP" -> item.tier >= 3
                             "FAV" -> item.id in ui.favoriteListingIds
                             else -> true
                         }
@@ -341,6 +347,7 @@ fun TachkitoPhoneOverlay(
                                 isFavorite = listing.id in ui.favoriteListingIds,
                                 canAfford = career.rubles >= listing.currentOfferPrice,
                                 hasCarInGarage = career.activeCar != null,
+                                onInspectCard = { inspectedListingId = listing.id },
                                 onToggleFav = { viewModel.toggleFavoriteListing(listing.id) },
                                 onHaggle = { viewModel.openBuyHaggle(listing.id) },
                                 onBuyNow = { viewModel.buyCarFromListing(listing.id) }
@@ -387,6 +394,26 @@ fun TachkitoPhoneOverlay(
         }
     }
 
+    // Full Illustrated Car Inspection Card Dialog!
+    if (inspectedListing != null) {
+        CarDetailInspectionDialog(
+            listing = inspectedListing,
+            canAfford = career.rubles >= inspectedListing.currentOfferPrice,
+            hasCarInGarage = career.activeCar != null,
+            onHaggle = {
+                val id = inspectedListing.id
+                inspectedListingId = null
+                viewModel.openBuyHaggle(id)
+            },
+            onBuy = {
+                val id = inspectedListing.id
+                inspectedListingId = null
+                viewModel.buyCarFromListing(id)
+            },
+            onDismiss = { inspectedListingId = null }
+        )
+    }
+
     // Authentic Avito-style Messenger Haggle Chat Dialog!
     if (activeHaggle != null) {
         TachkitoMessengerHaggleDialog(
@@ -421,6 +448,7 @@ private fun TachkitoListingCard(
     isFavorite: Boolean,
     canAfford: Boolean,
     hasCarInGarage: Boolean,
+    onInspectCard: () -> Unit,
     onToggleFav: () -> Unit,
     onHaggle: () -> Unit,
     onBuyNow: () -> Unit
@@ -430,32 +458,25 @@ private fun TachkitoListingCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         color = Color.White,
-        border = BorderStroke(1.dp, Color(0xFFE6E9F0)),
-        shadowElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth()
+        border = BorderStroke(1.2.dp, Color(0xFFE2E6EF)),
+        shadowElevation = 3.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onInspectCard)
     ) {
         Column {
-            // Cartoon Classifieds Photo Banner Header
+            // Custom Stylized Cartoon Car Silhouette Photo with Seller Yard Backdrop!
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(104.dp)
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                Color(listing.bodyColorHex).copy(alpha = 0.22f),
-                                Color(listing.bodyColorHex).copy(alpha = 0.42f)
-                            )
-                        )
-                    )
+                    .height(126.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.DirectionsCar,
-                    contentDescription = listing.carName,
-                    tint = Color(listing.bodyColorHex),
-                    modifier = Modifier.align(Alignment.Center).size(72.dp)
+                StylizedCarPhotoCanvas(
+                    listing = listing,
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 // Top-left Tier + Rust Badges
@@ -463,10 +484,10 @@ private fun TachkitoListingCard(
                     modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Surface(shape = RoundedCornerShape(8.dp), color = GarageNight.copy(alpha = 0.85f)) {
+                    Surface(shape = RoundedCornerShape(8.dp), color = GarageNight.copy(alpha = 0.88f)) {
                         Text(
                             text = "ТИР ${listing.tier}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Black),
                             color = LampAmber,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
@@ -491,7 +512,49 @@ private fun TachkitoListingCard(
                     }
                 }
 
-                // Top-right 48dp Favorite Heart (classic Avito interaction!)
+                // Bottom-left Russian License Plate & Body Style pill
+                Row(
+                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(5.dp),
+                        color = Color.White.copy(alpha = 0.94f),
+                        border = BorderStroke(1.2.dp, MarketInk)
+                    ) {
+                        Text(
+                            text = listing.licensePlate,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Black),
+                            color = MarketInk,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                    Surface(shape = RoundedCornerShape(7.dp), color = GarageNight.copy(alpha = 0.78f)) {
+                        Text(
+                            text = listing.bodyStyle.shapeLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                // Bottom-right "Карточка →" hint pill
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.White.copy(alpha = 0.90f),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                ) {
+                    Text(
+                        text = "Карточка ›",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                        color = MarketBlueDark,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+
+                // Top-right 48dp Favorite Heart
                 IconButton(
                     onClick = onToggleFav,
                     modifier = Modifier.align(Alignment.TopEnd)
@@ -505,37 +568,48 @@ private fun TachkitoListingCard(
                 }
             }
 
-            // Classifieds Price, Title, Seller Rating & Description
+            // Classifieds Price, Title, Specs, Profit Hint & Description
             Column(modifier = Modifier.padding(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = formatRubles(listing.currentOfferPrice),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
-                        color = MarketInk
-                    )
-                    if (listing.currentOfferPrice < listing.askingPrice) {
-                        Spacer(Modifier.width(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = formatRubles(listing.askingPrice),
-                            style = MaterialTheme.typography.bodySmall.copy(textDecoration = TextDecoration.LineThrough),
-                            color = MarketSubInk
+                            text = formatRubles(listing.currentOfferPrice),
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+                            color = MarketInk
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Surface(shape = RoundedCornerShape(6.dp), color = TachkitoGreen.copy(alpha = 0.16f)) {
+                        if (listing.currentOfferPrice < listing.askingPrice) {
+                            Spacer(Modifier.width(7.dp))
                             Text(
-                                text = "Скидка!",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = CashGreenDark,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                text = formatRubles(listing.askingPrice),
+                                style = MaterialTheme.typography.bodySmall.copy(textDecoration = TextDecoration.LineThrough),
+                                color = MarketSubInk
                             )
                         }
+                    }
+                    Surface(shape = RoundedCornerShape(8.dp), color = TachkitoGreen.copy(alpha = 0.14f)) {
+                        Text(
+                            text = "После ремонта ~${formatRubles(listing.estimatedRestoredValue)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                            color = CashGreenDark,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
                     }
                 }
 
                 Text(
                     text = "${listing.carName}, ${listing.year} • ${listing.mileageKm / 1000} тыс. км",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                     color = TachkitoCyan
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "${listing.engineSpec} • ${listing.horsepower} л.с. • ${listing.driveType}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MarketSubInk
                 )
 
                 Spacer(Modifier.height(4.dp))

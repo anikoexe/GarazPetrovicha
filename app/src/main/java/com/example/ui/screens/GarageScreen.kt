@@ -1,14 +1,19 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -35,11 +41,11 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.Celebration
-import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Construction
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.DirectionsWalk
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FormatPaint
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Handyman
@@ -66,9 +72,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -95,6 +106,10 @@ import com.example.game.viewmodel.GarageUiState
 import com.example.game.viewmodel.formatRubles
 import com.example.ui.components.AcousticOscilloscopeBar
 import com.example.ui.components.ActiveHazardAlertBanner
+import com.example.ui.components.CartoonHudPill
+import com.example.ui.components.CartoonIconActionButton
+import com.example.ui.components.CartoonRoundIconButton
+import com.example.ui.components.ComicInk
 import com.example.ui.components.GrandpaSpeechOverlay
 import com.example.ui.components.JuicyCartoonButton
 import com.example.ui.theme.CashGreen
@@ -128,9 +143,10 @@ fun GarageScreen(
     val activeProp = career.empire.activeProperty
     val propSpec = BusinessCatalog.propertyById(activeProp.propertyId)
     val incomePerMin = BusinessCatalog.calculateTotalIncomePerMin(career)
+    var showQuickWalk by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // 1. FULL-SCREEN HORIZONTAL 3D WALKABLE GARAGE WORLD!
+        // 1. FULL-SCREEN HORIZONTAL 3D WALKABLE CARTOON GARAGE WORLD
         FirstPersonGarageWorld(
             snapshot = FirstPersonWorldSnapshot(
                 car = car,
@@ -153,12 +169,15 @@ fun GarageScreen(
             ),
             onFocusedTargetChanged = { viewModel.onFocusedTargetChanged(it) },
             onDirectTapTarget = { viewModel.interactWithTarget(it) },
-            onPlayerMoved = { viewModel.onPlayerMovedIn3D() },
+            onPlayerMoved = {
+                if (showQuickWalk) showQuickWalk = false
+                viewModel.onPlayerMovedIn3D()
+            },
             onFpsUpdated = { viewModel.onFpsUpdated(it) },
             modifier = Modifier.fillMaxSize()
         )
 
-        // 2. LANDSCAPE SINGLE-ROW TOP HUD + COMPACT CENTERED ALERTS/SPEECH
+        // 2. CLEAN, DECLUTTERED CARTOON TOP BAR + SINGLE-SLOT SMART BANNER
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -166,10 +185,9 @@ fun GarageScreen(
                 .statusBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            LandscapeTopBar(
+            CleanCartoonTopBar(
                 rubles = career.rubles,
                 incomePerMin = incomePerMin,
-                propertyName = propSpec.name,
                 car = car,
                 carName = spec?.name,
                 deliveryCount = ui.activeDelivery?.items?.size,
@@ -177,159 +195,162 @@ fun GarageScreen(
                 comboCount = ui.comboCount,
                 showFps = career.empire.graphics.showFpsCounter,
                 fps = ui.currentFps,
+                quickWalkExpanded = showQuickWalk,
                 onOpenMenu = { viewModel.openMainMenu() },
+                onOpenPartsSheet = { viewModel.openPartSheet(ui.selectedPart) },
+                onToggleQuickWalk = { showQuickWalk = !showQuickWalk },
                 onOpenSettings = { viewModel.openGraphicsSettings() },
-                onWalkTo = { viewModel.walkTo(it) }
+                onWalkToDelivery = { viewModel.walkTo(WalkWaypoint.DELIVERY_GATE) }
             )
 
-            // Centered slim alert/tutorial/Grandpa stack (never overlaps side dock or joystick)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 470.dp)
-                    .padding(horizontal = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                if (ui.activeHazard != null && !ui.showMainMenu) {
-                    ActiveHazardAlertBanner(
-                        hazard = ui.activeHazard,
-                        onFixTap = { viewModel.workOnActiveHazard() },
-                        onGoTo3D = { viewModel.walkToActiveHazard() }
-                    )
-                }
-
-                if (career.empire.tutorialStep != TutorialStep.COMPLETED && !ui.showMainMenu) {
-                    TutorialOverlayBanner(
-                        step = career.empire.tutorialStep,
-                        onSkip = { viewModel.skipTutorial() }
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = ui.grandpaBannerVisible && !ui.showMainMenu,
-                    enter = fadeIn() + slideInVertically { -it / 2 },
-                    exit = fadeOut() + slideOutVertically { -it / 2 }
+            // SINGLE-SLOT SMART TOP-CENTER BANNER (never stacks 2-3 banners on top of each other!)
+            if (!ui.showMainMenu) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 420.dp)
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.TopCenter
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { viewModel.dismissGrandpaBanner() }
-                    ) {
-                        GrandpaSpeechOverlay(dialogue = ui.grandpa)
+                    when {
+                        ui.activeHazard != null -> {
+                            ActiveHazardAlertBanner(
+                                hazard = ui.activeHazard,
+                                onFixTap = { viewModel.workOnActiveHazard() },
+                                onGoTo3D = { viewModel.walkToActiveHazard() }
+                            )
+                        }
+                        ui.grandpaBannerVisible -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { viewModel.dismissGrandpaBanner() }
+                            ) {
+                                GrandpaSpeechOverlay(dialogue = ui.grandpa)
+                            }
+                        }
+                        career.empire.tutorialStep != TutorialStep.COMPLETED -> {
+                            TutorialOverlayBanner(
+                                step = career.empire.tutorialStep,
+                                onSkip = { viewModel.skipTutorial() }
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // 3. RIGHT-SIDE 2-COLUMN LANDSCAPE FLOATING ACTION DOCK
+        // 2B. COLLAPSIBLE FLOATING QUICK-WALK POPOVER (closed by default -> keeps 3D view clear!)
+        AnimatedVisibility(
+            visible = showQuickWalk && !ui.showMainMenu,
+            enter = fadeIn() + expandVertically(expandFrom = Alignment.Top),
+            exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Top),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 60.dp, end = 12.dp)
+        ) {
+            QuickWalkCartoonPopover(
+                customerActive = ui.customerBay != null && !ui.customerBay.leaving,
+                deliveryCount = ui.activeDelivery?.items?.size,
+                onWalk = { wp ->
+                    showQuickWalk = false
+                    viewModel.walkTo(wp)
+                }
+            )
+        }
+
+        // 3. SLIM SINGLE-COLUMN FAR-RIGHT CARTOON ACTION STRIP (only 3-4 buttons -> zero clutter!)
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .navigationBarsPadding()
-                .padding(end = 10.dp, top = 48.dp, bottom = 54.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(end = 10.dp, top = 46.dp, bottom = 52.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
             horizontalAlignment = Alignment.End
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FloatingDockButton(
-                    label = "Тачкито",
-                    icon = Icons.Filled.PhoneAndroid,
-                    accent = MarketBlue,
-                    badge = if (car == null) "АВТО" else null,
-                    onClick = { viewModel.openTachkitoPhone(startSelling = false) },
-                    testTag = "btn_open_tachkito"
-                )
-                FloatingDockButton(
-                    label = "Запчасти",
-                    icon = Icons.Filled.LocalShipping,
-                    accent = CopperOrange,
-                    badge = if (career.empire.partsInventory.isNotEmpty()) "${career.empire.partsInventory.size}" else null,
-                    onClick = { viewModel.openPartsMarket(0) },
-                    testTag = "btn_open_parts_market"
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FloatingDockButton(
-                    label = "Бизнес",
-                    icon = Icons.Filled.Business,
-                    accent = CashGreen,
-                    badge = "${career.empire.properties.size}/5",
-                    onClick = { viewModel.openBusinessEmpire(0) },
-                    testTag = "btn_open_business"
-                )
-                if (car != null) {
-                    FloatingDockButton(
-                        label = "Детали",
-                        icon = Icons.Filled.Checklist,
-                        accent = LampAmber,
-                        badge = "${car.restorationPercent}%",
-                        onClick = { viewModel.openPartSheet(ui.selectedPart) },
-                        testTag = "btn_open_parts_sheet"
-                    )
-                }
-            }
+            val readyToSell = car != null && car.isReadyForToast && car.toastedWithGrandpa
+            CartoonIconActionButton(
+                label = if (readyToSell) "Продать" else "Тачкито",
+                icon = if (readyToSell) Icons.Filled.Sell else Icons.Filled.PhoneAndroid,
+                accent = if (readyToSell) CashGreen else MarketBlue,
+                badge = when {
+                    car == null -> "АВТО"
+                    readyToSell -> "ПРОД"
+                    else -> null
+                },
+                filled = car == null || readyToSell,
+                onClick = { viewModel.openTachkitoPhone(startSelling = readyToSell) },
+                testTag = "btn_open_tachkito"
+            )
+            CartoonIconActionButton(
+                label = "Запчасти",
+                icon = Icons.Filled.LocalShipping,
+                accent = CopperOrange,
+                badge = if (career.empire.partsInventory.isNotEmpty()) "${career.empire.partsInventory.size}" else null,
+                onClick = { viewModel.openPartsMarket(0) },
+                testTag = "btn_open_parts_market"
+            )
+            CartoonIconActionButton(
+                label = "Бизнес",
+                icon = Icons.Filled.Business,
+                accent = CashGreen,
+                badge = "${career.empire.properties.size}/5",
+                onClick = { viewModel.openBusinessEmpire(0) },
+                testTag = "btn_open_business"
+            )
             if (car != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FloatingDockButton(
+                if (car.isReadyForToast && !car.toastedWithGrandpa) {
+                    CartoonIconActionButton(
+                        label = "Тост!",
+                        icon = Icons.Filled.Celebration,
+                        accent = LampAmber,
+                        badge = "+10%",
+                        filled = true,
+                        onClick = { viewModel.openToastCelebration() },
+                        testTag = "btn_toast_grandpa"
+                    )
+                } else {
+                    CartoonIconActionButton(
                         label = if (ui.engineRunning) "Стоп" else "Мотор",
                         icon = Icons.Filled.Key,
                         accent = if (ui.engineRunning) DefectCoral else VaporMint,
+                        filled = ui.engineRunning,
                         onClick = { viewModel.toggleIgnition() },
                         testTag = "btn_ignition"
                     )
-                    FloatingDockButton(
-                        label = "Тюнинг",
-                        icon = Icons.Filled.Tune,
-                        accent = TuningViolet,
-                        onClick = { viewModel.openWorkbenchOverlay(0) },
-                        testTag = "btn_open_tuning"
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (car.isReadyForToast && !car.toastedWithGrandpa) {
-                        FloatingDockButton(
-                            label = "Тост!",
-                            icon = Icons.Filled.Celebration,
-                            accent = LampAmber,
-                            badge = "+10%",
-                            onClick = { viewModel.openToastCelebration() },
-                            testTag = "btn_toast_grandpa",
-                            wide = true
-                        )
-                    } else {
-                        FloatingDockButton(
-                            label = "Продать авто",
-                            icon = Icons.Filled.Sell,
-                            accent = CashGreen,
-                            onClick = { viewModel.openTachkitoPhone(startSelling = true) },
-                            testTag = "btn_sell_car",
-                            wide = true
-                        )
-                    }
                 }
             }
         }
 
-        // 4. LANDSCAPE BOTTOM-CENTER HUD (Clear of bottom-left joystick & right dock!)
+        // 4. BOTTOM-CENTER CARTOON TOOL DOCK & CONTEXT CTA (well clear of joystick & right strip)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(start = 132.dp, end = 138.dp, bottom = 6.dp)
-                .widthIn(max = 470.dp)
+                .padding(start = 122.dp, end = 78.dp, bottom = 6.dp)
+                .widthIn(max = 450.dp)
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(5.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (ui.engineRunning && car != null) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = GarageNight.copy(alpha = 0.88f),
-                    border = BorderStroke(1.4.dp, VaporMint.copy(alpha = 0.7f)),
-                    modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(ComicInk)
+                        .border(2.2.dp, ComicInk, RoundedCornerShape(16.dp))
+                        .padding(bottom = 3.dp)
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(GarageNight.copy(alpha = 0.92f))
+                            .border(1.5.dp, VaporMint.copy(alpha = 0.8f), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
                         AcousticOscilloscopeBar(
                             waveform = ui.waveform,
                             running = ui.engineRunning,
@@ -340,7 +361,11 @@ fun GarageScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("ГАЗ", style = MaterialTheme.typography.labelSmall, color = LampAmber)
+                            Text(
+                                "ГАЗ",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black),
+                                color = LampAmber
+                            )
                             Slider(
                                 value = ui.engineRpm,
                                 onValueChange = { viewModel.setEngineRpm(it) },
@@ -355,6 +380,7 @@ fun GarageScreen(
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = TuningViolet,
+                                border = BorderStroke(1.5.dp, ComicInk),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(10.dp))
@@ -367,7 +393,11 @@ fun GarageScreen(
                                 ) {
                                     Icon(Icons.Filled.GraphicEq, contentDescription = "Настройка волны", tint = Color.White, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(3.dp))
-                                    Text("Волна", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black, fontSize = 10.sp), color = Color.White)
+                                    Text(
+                                        "Волна",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black, fontSize = 10.sp),
+                                        color = Color.White
+                                    )
                                 }
                             }
                         }
@@ -385,7 +415,7 @@ fun GarageScreen(
                 )
             } else if (ui.activeDelivery != null) {
                 JuicyCartoonButton(
-                    text = "Забрать запчасти у ворот (${ui.activeDelivery.items.size} шт.)",
+                    text = "Забрать ящик у ворот (${ui.activeDelivery.items.size} шт.)",
                     icon = Icons.Filled.Inventory2,
                     containerColor = CashGreen,
                     lipColor = CashGreenDark,
@@ -406,7 +436,7 @@ fun GarageScreen(
                 )
             }
 
-            // 6-Slot First-Person Tool Hotbar
+            // 6-Slot Tactile Cartoon Tool Dock (selected tool bounces upward!)
             ToolHotbarRow(
                 equipped = ui.equippedTool,
                 vaporCharge = career.vaporCharge,
@@ -435,10 +465,9 @@ fun GarageScreen(
 }
 
 @Composable
-private fun LandscapeTopBar(
+private fun CleanCartoonTopBar(
     rubles: Int,
     incomePerMin: Int,
-    propertyName: String,
     car: CarProject?,
     carName: String?,
     deliveryCount: Int?,
@@ -446,146 +475,251 @@ private fun LandscapeTopBar(
     comboCount: Int,
     showFps: Boolean,
     fps: Int,
+    quickWalkExpanded: Boolean,
     onOpenMenu: () -> Unit,
+    onOpenPartsSheet: () -> Unit,
+    onToggleQuickWalk: () -> Unit,
     onOpenSettings: () -> Unit,
-    onWalkTo: (WalkWaypoint) -> Unit
+    onWalkToDelivery: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Menu button (48dp)
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = GarageNight.copy(alpha = 0.88f),
-            border = BorderStroke(1.5.dp, LampAmber.copy(alpha = 0.75f))
-        ) {
-            IconButton(
-                onClick = onOpenMenu,
-                modifier = Modifier.testTag("btn_hud_menu")
-            ) {
-                Icon(Icons.Filled.Menu, contentDescription = "Меню", tint = LampAmber)
-            }
-        }
-
-        // Cash & Passive Income Pill
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = GarageNight.copy(alpha = 0.90f),
-            border = BorderStroke(1.5.dp, CashGreen.copy(alpha = 0.78f))
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                Text(
-                    text = formatRubles(rubles),
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black, fontSize = 13.5.sp),
-                    color = CashGreen,
-                    maxLines = 1
-                )
-                Text(
-                    text = "+${formatRubles(incomePerMin)}/мин • $propertyName",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                    color = InkMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        // Scrollable Quick-Walk & Status Chips inline on the same top strip!
+        // Left cluster: Menu + Cash Pill + Clickable Car Progress Pill
         Row(
-            modifier = Modifier
-                .weight(1f)
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            CartoonRoundIconButton(
+                icon = Icons.Filled.Menu,
+                contentDescription = "Меню",
+                accent = LampAmber,
+                onClick = onOpenMenu,
+                testTag = "btn_hud_menu"
+            )
+
+            CartoonHudPill(
+                accent = CashGreen,
+                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp)
+            ) {
+                Column {
+                    Text(
+                        text = formatRubles(rubles),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Black,
+                            fontSize = 14.sp,
+                            lineHeight = 16.sp
+                        ),
+                        color = CashGreen,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "+${formatRubles(incomePerMin)}/мин",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = InkMuted,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // Clickable Car Progress Pill -> opens Parts Sheet directly in 1 tap!
+            if (car != null && carName != null) {
+                val progressAccent = if (car.isReadyForToast) CashGreen else LampAmber
+                CartoonHudPill(
+                    accent = progressAccent,
+                    onClick = onOpenPartsSheet,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                    modifier = Modifier.testTag("btn_open_parts_sheet")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DirectionsCar,
+                        contentDescription = "Открыть детали авто",
+                        tint = progressAccent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Column(modifier = Modifier.widthIn(max = 145.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = carName,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 11.sp
+                                ),
+                                color = InkCream,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Text(
+                                text = "${car.restorationPercent}%",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 11.sp
+                                ),
+                                color = progressAccent
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        LinearProgressIndicator(
+                            progress = { (car.restorationPercent / 100f).coerceIn(0f, 1f) },
+                            color = progressAccent,
+                            trackColor = GarageCardElevated,
+                            modifier = Modifier
+                                .width(105.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                    }
+                }
+            }
+        }
+
+        // Right cluster: Delivery alert (only if active) + Combo + FPS + Quick-Walk Popover Toggle + Settings
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (deliveryCount != null) {
-                QuickWalkChip(
-                    label = "ЯЩИК ($deliveryCount)",
-                    icon = Icons.Filled.LocalShipping,
-                    accent = CashGreen
-                ) { onWalkTo(WalkWaypoint.DELIVERY_GATE) }
-            }
-            if (car != null && carName != null) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = GarageNight.copy(alpha = 0.85f),
-                    border = BorderStroke(1.3.dp, if (car.isReadyForToast) CashGreen else LampAmber)
+                CartoonHudPill(
+                    accent = CashGreen,
+                    containerColor = CashGreen,
+                    onClick = onWalkToDelivery,
+                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("btn_top_delivery_crate")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Filled.DirectionsCar, null, tint = LampAmber, modifier = Modifier.size(13.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "$carName ${car.restorationPercent}%",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold, fontSize = 10.5.sp),
-                            color = InkCream,
-                            maxLines = 1
-                        )
-                    }
+                    Icon(Icons.Filled.LocalShipping, contentDescription = "К ящику у ворот", tint = ComicInk, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = "Ящик ($deliveryCount)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black, fontSize = 11.sp),
+                        color = ComicInk
+                    )
                 }
             }
-            QuickWalkChip("Мотор", Icons.Filled.Build, LampAmber) { onWalkTo(WalkWaypoint.ENGINE_BAY) }
-            QuickWalkChip("Днище", Icons.Filled.Construction, CopperOrange) { onWalkTo(WalkWaypoint.UNDER_CAR) }
-            QuickWalkChip(
-                label = if (customerActive) "Сосед!" else "Бокс 2",
-                icon = Icons.Filled.DirectionsWalk,
-                accent = if (customerActive) CashGreen else VaporMint
-            ) { onWalkTo(WalkWaypoint.CUSTOMER_BAY) }
-            QuickWalkChip("Дед", Icons.Filled.LocalFireDepartment, VaporMint) { onWalkTo(WalkWaypoint.GRANDPA) }
-            QuickWalkChip("Верстак", Icons.Filled.Handyman, TuningViolet) { onWalkTo(WalkWaypoint.WORKBENCH) }
-        }
 
-        // Right: Combo Streak Badge + Optional FPS + Settings Button
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             if (comboCount >= 2) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = LampAmber,
-                    border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.7f))
+                CartoonHudPill(
+                    accent = LampAmber,
+                    containerColor = LampAmber,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Filled.LocalFireDepartment, contentDescription = null, tint = GarageNight, modifier = Modifier.size(13.dp))
-                        Text(
-                            text = "×$comboCount",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black),
-                            color = GarageNight
-                        )
-                    }
+                    Icon(Icons.Filled.LocalFireDepartment, contentDescription = null, tint = ComicInk, modifier = Modifier.size(14.dp))
+                    Text(
+                        text = "×$comboCount",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black),
+                        color = ComicInk
+                    )
                 }
             }
+
             if (showFps) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = GarageNight.copy(alpha = 0.86f),
-                    border = BorderStroke(1.dp, VaporMint)
+                CartoonHudPill(
+                    accent = VaporMint,
+                    contentPadding = PaddingValues(horizontal = 7.dp, vertical = 5.dp)
                 ) {
                     Text(
                         text = "$fps FPS",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = VaporMint,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black),
+                        color = VaporMint
                     )
                 }
             }
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = GarageNight.copy(alpha = 0.88f),
-                border = BorderStroke(1.5.dp, MarketBlue.copy(alpha = 0.75f))
-            ) {
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.testTag("btn_hud_settings")
+
+            CartoonRoundIconButton(
+                icon = Icons.Filled.Explore,
+                contentDescription = "Быстрый переход по гаражу",
+                accent = if (customerActive) CashGreen else VaporMint,
+                active = quickWalkExpanded,
+                badge = if (customerActive) "!" else null,
+                onClick = onToggleQuickWalk,
+                testTag = "btn_toggle_quick_walk"
+            )
+
+            CartoonRoundIconButton(
+                icon = Icons.Filled.Settings,
+                contentDescription = "Настройки графики",
+                accent = MarketBlue,
+                onClick = onOpenSettings,
+                testTag = "btn_hud_settings"
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickWalkCartoonPopover(
+    customerActive: Boolean,
+    deliveryCount: Int?,
+    onWalk: (WalkWaypoint) -> Unit
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        modifier = Modifier
+            .width(214.dp)
+            .clip(shape)
+            .background(ComicInk)
+            .border(2.4.dp, ComicInk, shape)
+            .padding(bottom = 4.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(GarageNight.copy(alpha = 0.95f))
+                .border(1.6.dp, VaporMint.copy(alpha = 0.85f), shape)
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(
+                text = "ПОДОЙТИ К...",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.8.sp
+                ),
+                color = VaporMint,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                QuickWalkTile("Мотор", Icons.Filled.Build, LampAmber, Modifier.weight(1f)) {
+                    onWalk(WalkWaypoint.ENGINE_BAY)
+                }
+                QuickWalkTile("Днище", Icons.Filled.Construction, CopperOrange, Modifier.weight(1f)) {
+                    onWalk(WalkWaypoint.UNDER_CAR)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                QuickWalkTile(
+                    label = if (customerActive) "Сосед!" else "Бокс 2",
+                    icon = Icons.Filled.DirectionsWalk,
+                    accent = if (customerActive) CashGreen else VaporMint,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Filled.Settings, contentDescription = "Настройки графики", tint = InkCream)
+                    onWalk(WalkWaypoint.CUSTOMER_BAY)
+                }
+                QuickWalkTile("Дед", Icons.Filled.LocalFireDepartment, LampAmber, Modifier.weight(1f)) {
+                    onWalk(WalkWaypoint.GRANDPA)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                QuickWalkTile("Верстак", Icons.Filled.Handyman, TuningViolet, Modifier.weight(1f)) {
+                    onWalk(WalkWaypoint.WORKBENCH)
+                }
+                QuickWalkTile(
+                    label = if (deliveryCount != null) "Ящик ($deliveryCount)" else "Ворота",
+                    icon = Icons.Filled.LocalShipping,
+                    accent = if (deliveryCount != null) CashGreen else MarketBlue,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onWalk(WalkWaypoint.DELIVERY_GATE)
                 }
             }
         }
@@ -593,96 +727,42 @@ private fun LandscapeTopBar(
 }
 
 @Composable
-private fun QuickWalkChip(
+private fun QuickWalkTile(
     label: String,
     icon: ImageVector,
     accent: Color,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = GarageNight.copy(alpha = 0.84f),
-        border = BorderStroke(1.2.dp, accent.copy(alpha = 0.72f)),
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .height(34.dp)
-            .clip(RoundedCornerShape(12.dp))
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .clip(shape)
+            .background(ComicInk)
+            .border(1.8.dp, ComicInk, shape)
             .clickable(onClick = onClick)
+            .padding(bottom = 2.dp)
     ) {
-        Row(modifier = Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = accent, modifier = Modifier.size(13.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.5.sp), color = InkCream)
-        }
-    }
-}
-
-@Composable
-private fun FloatingDockButton(
-    label: String,
-    icon: ImageVector,
-    accent: Color,
-    badge: String? = null,
-    onClick: () -> Unit,
-    testTag: String,
-    wide: Boolean = false
-) {
-    val btnWidth = if (wide) 122.dp else 58.dp
-    Box(modifier = Modifier.testTag(testTag).size(width = btnWidth, height = 48.dp)) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = GarageNight.copy(alpha = 0.88f),
-            border = BorderStroke(1.6.dp, accent),
-            shadowElevation = 6.dp,
+        Row(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(14.dp))
-                .clickable(onClick = onClick)
+                .clip(shape)
+                .background(GarageCard)
+                .border(1.2.dp, accent.copy(alpha = 0.72f), shape)
+                .padding(horizontal = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
         ) {
-            if (wide) {
-                Row(
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 6.dp)
-                ) {
-                    Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.ExtraBold),
-                        color = InkCream,
-                        maxLines = 1
-                    )
-                }
-            } else {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(2.dp)
-                ) {
-                    Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.8.sp, fontWeight = FontWeight.ExtraBold),
-                        color = InkCream,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-        if (badge != null) {
-            Surface(
-                shape = RoundedCornerShape(7.dp),
-                color = accent,
-                modifier = Modifier.align(Alignment.TopEnd)
-            ) {
-                Text(
-                    text = badge,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 7.8.sp, fontWeight = FontWeight.Black),
-                    color = GarageNight,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                )
-            }
+            Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold, fontSize = 10.5.sp),
+                color = InkCream,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -708,10 +788,10 @@ private fun ContextReticleActionBar(
         is FocusedTarget.CarPart -> if (equippedTool == EquippedTool.SCANNER) VaporMint else LampAmber
     }
     val actionLabel = when (target) {
-        is FocusedTarget.FuseBox -> "ЩИТОК: Переключить автомат света!"
+        is FocusedTarget.FuseBox -> "ЩИТОК: Включить автомат света!"
         is FocusedTarget.OilSpill -> "МАСЛО: Засыпать лужу опилками!"
         is FocusedTarget.DeliveryCrate -> "ЗАБРАТЬ: ${target.title}"
-        is FocusedTarget.CustomerHotspot -> "РАБОТАТЬ: ${target.actionHint}"
+        is FocusedTarget.CustomerHotspot -> "КЛИЕНТ: ${target.actionHint}"
         is FocusedTarget.CarPart -> when {
             equippedTool == EquippedTool.SCANNER -> "ДУНУТЬ ПЕРВАЧ-СКАНЕРОМ!"
             target.partType.isWorkSurface && equippedTool == EquippedTool.GRINDER -> "ЗАЧИСТИТЬ: ${target.label}"
@@ -727,29 +807,41 @@ private fun ContextReticleActionBar(
         icon = Icons.Filled.TouchApp,
         containerColor = accent,
         lipColor = accent.copy(alpha = 0.65f),
-        contentColor = GarageNight,
+        contentColor = ComicInk,
         onClick = onInteract,
         testTag = "btn_fps_interact",
         modifier = Modifier.fillMaxWidth()
     )
 }
 
+/**
+ * Stylized 6-Slot Cartoon Tool Dock:
+ * Bold comic ink frame + active tool springs upward with glossy highlight!
+ */
 @Composable
 private fun ToolHotbarRow(
     equipped: EquippedTool,
     vaporCharge: Int,
     onEquip: (EquippedTool) -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = GarageNight.copy(alpha = 0.90f),
-        border = BorderStroke(1.5.dp, GarageOutline.copy(alpha = 0.85f)),
-        shadowElevation = 8.dp,
-        modifier = Modifier.fillMaxWidth()
+    val trayShape = RoundedCornerShape(20.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(trayShape)
+            .background(ComicInk)
+            .border(2.4.dp, ComicInk, trayShape)
+            .padding(bottom = 3.5.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(trayShape)
+                .background(GarageNight.copy(alpha = 0.92f))
+                .border(1.5.dp, GarageOutline.copy(alpha = 0.85f), trayShape)
+                .padding(horizontal = 5.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.Bottom
         ) {
             EquippedTool.entries.forEach { tool ->
                 val selected = equipped == tool
@@ -761,32 +853,78 @@ private fun ToolHotbarRow(
                     EquippedTool.SPRAY_POLISH -> Icons.Filled.FormatPaint to TuningViolet
                     EquippedTool.SCANNER -> Icons.Filled.Science to VaporMint
                 }
+                val liftY by animateDpAsState(
+                    targetValue = if (selected) (-4).dp else 0.dp,
+                    animationSpec = spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessMediumLow),
+                    label = "toolPop_${tool.name}"
+                )
+                val slotShape = RoundedCornerShape(14.dp)
+
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
+                        .offset(y = liftY)
                         .testTag("tool_${tool.name.lowercase()}")
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(if (selected) accent else GarageCard.copy(alpha = 0.72f))
-                        .clickable { onEquip(tool) },
-                    contentAlignment = Alignment.Center
+                        .clip(slotShape)
+                        .background(if (selected) ComicInk else Color.Transparent)
+                        .border(
+                            width = if (selected) 2.dp else 1.2.dp,
+                            color = if (selected) ComicInk else GarageOutline.copy(alpha = 0.35f),
+                            shape = slotShape
+                        )
+                        .clickable { onEquip(tool) }
+                        .padding(bottom = if (selected) 2.5.dp else 0.dp)
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = tool.label,
-                            tint = if (selected) GarageNight else accent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (tool == EquippedTool.SCANNER) "${vaporCharge}%" else tool.label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 8.8.sp,
-                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(slotShape)
+                            .background(
+                                if (selected) {
+                                    Brush.verticalGradient(listOf(accent, accent.copy(alpha = 0.86f)))
+                                } else {
+                                    Brush.verticalGradient(listOf(GarageCard.copy(alpha = 0.82f), GarageCard.copy(alpha = 0.68f)))
+                                }
+                            )
+                            .border(
+                                width = if (selected) 1.3.dp else 0.dp,
+                                color = if (selected) Color.White.copy(alpha = 0.45f) else Color.Transparent,
+                                shape = slotShape
                             ),
-                            color = if (selected) GarageNight else InkMuted,
-                            maxLines = 1
-                        )
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth(0.72f)
+                                    .padding(top = 2.dp)
+                                    .height(3.5.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.White.copy(alpha = 0.36f))
+                            )
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = tool.label,
+                                tint = if (selected) ComicInk else accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (tool == EquippedTool.SCANNER) "${vaporCharge}%" else tool.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 8.8.sp,
+                                    fontWeight = if (selected) FontWeight.Black else FontWeight.Bold
+                                ),
+                                color = if (selected) ComicInk else InkMuted,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -808,57 +946,123 @@ private fun PartInspectorBottomSheet(
     val matchingWarehouseItem = selectedState?.let { sel ->
         career.empire.partsInventory.firstOrNull { it.partType == sel.partType }
     }
+    val sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 
     Surface(
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = sheetShape,
         color = GarageSurface,
-        border = BorderStroke(2.dp, LampAmber.copy(alpha = 0.65f)),
-        shadowElevation = 16.dp,
+        border = BorderStroke(2.5.dp, ComicInk),
+        shadowElevation = 18.dp,
         modifier = Modifier
-            .fillMaxWidth(0.90f)
-            .widthIn(max = 760.dp)
+            .fillMaxWidth(0.92f)
+            .widthIn(max = 780.dp)
             .fillMaxHeight(0.86f)
             .navigationBarsPadding()
     ) {
-        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .border(1.6.dp, LampAmber.copy(alpha = 0.7f), sheetShape)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Детали и 4-слойный мотор (${car.restorationPercent}%)",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    text = "Детали авто • ${car.restorationPercent}%",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
                     color = InkCream
                 )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     listOf(
                         CarZone.BODY to "Кузов",
                         CarZone.UNDERBODY to "Днище",
-                        CarZone.ENGINE to "Мотор (4 сл.)"
+                        CarZone.ENGINE to "Мотор"
                     ).forEach { (zone, title) ->
                         val sel = activeZone == zone
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = if (sel) LampAmber else GarageCard,
+                            border = BorderStroke(1.8.dp, ComicInk),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .height(36.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { viewModel.selectZone(zone) }
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
                                 Text(
                                     text = title,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = if (sel) GarageNight else InkCream
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = if (sel) ComicInk else InkCream
                                 )
                             }
                         }
                     }
+
+                    // 1-tap shortcut to Paint & Tuning Workbench!
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = TuningViolet,
+                        border = BorderStroke(1.8.dp, ComicInk),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                onClose()
+                                viewModel.openWorkbenchOverlay(0)
+                            }
+                            .testTag("btn_open_tuning")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp)
+                        ) {
+                            Icon(Icons.Filled.Tune, contentDescription = "Тюнинг", tint = Color.White, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Тюнинг",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = Color.White
+                            )
+                        }
+                    }
+
+                    // 1-tap Sell shortcut
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = CashGreen,
+                        border = BorderStroke(1.8.dp, ComicInk),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                onClose()
+                                viewModel.openTachkitoPhone(startSelling = true)
+                            }
+                            .testTag("btn_sell_car")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 9.dp)
+                        ) {
+                            Icon(Icons.Filled.Sell, contentDescription = "Продать авто", tint = ComicInk, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                text = "Продать",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Black),
+                                color = ComicInk
+                            )
+                        }
+                    }
+
                     IconButton(onClick = onClose, modifier = Modifier.testTag("btn_close_part_sheet")) {
                         Icon(Icons.Filled.Close, contentDescription = "Закрыть", tint = InkCream)
                     }
@@ -872,7 +1076,6 @@ private fun PartInspectorBottomSheet(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Left pane: Zone parts list
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     contentPadding = PaddingValues(bottom = 8.dp),
@@ -891,7 +1094,7 @@ private fun PartInspectorBottomSheet(
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (isSel) GarageCardElevated else GarageCard,
-                            border = BorderStroke(1.5.dp, if (isSel) LampAmber else GarageOutline.copy(alpha = 0.45f)),
+                            border = BorderStroke(if (isSel) 2.dp else 1.5.dp, if (isSel) LampAmber else ComicInk),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
@@ -905,7 +1108,7 @@ private fun PartInspectorBottomSheet(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = if (part.partType.zone == CarZone.ENGINE) "Слой ${part.partType.layer} • ${part.partType.displayName}" else part.partType.displayName,
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         color = InkCream,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -921,7 +1124,7 @@ private fun PartInspectorBottomSheet(
                                 }
                                 Text(
                                     text = if (!part.installed) "СНЯТА" else "${part.condition}%",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black),
                                     color = condColor
                                 )
                             }
@@ -929,7 +1132,6 @@ private fun PartInspectorBottomSheet(
                     }
                 }
 
-                // Right pane: Action card for selected part
                 Column(
                     modifier = Modifier
                         .weight(1.05f)
@@ -981,7 +1183,7 @@ private fun SelectedPartActionCard(
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = GarageNight,
-        border = BorderStroke(1.8.dp, if (part.condition < 60) DefectCoral else VaporMint.copy(alpha = 0.6f)),
+        border = BorderStroke(2.2.dp, if (part.condition < 60) DefectCoral else VaporMint.copy(alpha = 0.7f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -990,10 +1192,10 @@ private fun SelectedPartActionCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(type.displayName, style = MaterialTheme.typography.titleMedium, color = InkCream)
+                Text(type.displayName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black), color = InkCream)
                 Text(
                     text = if (!part.installed) "СНЯТО" else "Состояние ${part.condition}%",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
                     color = if (part.condition < 60) DefectCoral else CashGreen
                 )
             }
@@ -1024,7 +1226,7 @@ private fun SelectedPartActionCard(
                         icon = Icons.Filled.Construction,
                         containerColor = if (part.workStage >= 3) CashGreen else CopperOrange,
                         lipColor = if (part.workStage >= 3) CashGreenDark else CopperOrangeDark,
-                        contentColor = if (part.workStage >= 3) GarageNight else InkCream,
+                        contentColor = if (part.workStage >= 3) ComicInk else InkCream,
                         enabled = part.workStage < 3,
                         onClick = if (miniGamesEnabled) onLaunchMiniGame else onAdvanceSurface,
                         testTag = "btn_surface_work",
@@ -1094,7 +1296,7 @@ private fun SelectedPartActionCard(
                         )
                     }
                     JuicyCartoonButton(
-                        text = "Заказать дешевле на «ЗапчастИто» (Грузовик/Курьер)",
+                        text = "Заказать дешевле на «ЗапчастИто»",
                         icon = Icons.Filled.LocalShipping,
                         containerColor = GarageCardElevated,
                         lipColor = GarageSurface,

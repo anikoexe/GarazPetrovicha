@@ -70,6 +70,7 @@ import com.example.game.model.GraphicsQuality
 import com.example.game.model.GraphicsSettings
 import com.example.game.model.TutorialStep
 import com.example.game.viewmodel.formatRubles
+import com.example.ui.components.ComicInk
 import com.example.ui.components.JuicyCartoonButton
 import com.example.ui.theme.CashGreen
 import com.example.ui.theme.CashGreenDark
@@ -175,10 +176,13 @@ fun MainMenuOverlay(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = GarageCard.copy(alpha = 0.94f),
-                    border = BorderStroke(1.8.dp, VaporMint.copy(alpha = 0.65f)),
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(22.dp),
+                    color = GarageCard.copy(alpha = 0.95f),
+                    border = BorderStroke(2.4.dp, ComicInk),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.6.dp, VaporMint.copy(alpha = 0.78f), RoundedCornerShape(22.dp))
                 ) {
                     Column(
                         modifier = Modifier.padding(12.dp),
@@ -307,11 +311,13 @@ fun GraphicsSettingsDialog(
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = GarageSurface,
-            border = BorderStroke(2.dp, MarketBlue),
+            border = BorderStroke(2.6.dp, ComicInk),
+            shadowElevation = 14.dp,
             modifier = Modifier
                 .fillMaxWidth(0.88f)
                 .widthIn(max = 700.dp)
                 .fillMaxHeight(0.90f)
+                .border(1.6.dp, MarketBlue.copy(alpha = 0.85f), RoundedCornerShape(24.dp))
         ) {
             Column(
                 modifier = Modifier
@@ -501,31 +507,52 @@ fun TutorialOverlayBanner(
     modifier: Modifier = Modifier
 ) {
     if (step == TutorialStep.COMPLETED) return
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = GarageNight.copy(alpha = 0.90f),
-        border = BorderStroke(1.6.dp, VaporMint),
-        shadowElevation = 6.dp,
+    val shape = RoundedCornerShape(16.dp)
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp)
+            .clip(shape)
+            .background(ComicInk)
+            .border(2.2.dp, ComicInk, shape)
+            .padding(bottom = 3.dp)
             .testTag("tutorial_banner")
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(GarageNight.copy(alpha = 0.94f))
+                .border(1.6.dp, VaporMint, shape)
+                .padding(horizontal = 10.dp, vertical = 5.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "ОБУЧЕНИЕ ${step.stepIndex}/5 • ${step.title}",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    color = VaporMint,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ШАГ ${step.stepIndex}/5 • ${step.title}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Black,
+                            fontSize = 10.5.sp
+                        ),
+                        color = VaporMint,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = step.instruction,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 14.sp),
+                        color = InkCream,
+                        maxLines = 2
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = GarageCardElevated,
+                    border = BorderStroke(1.6.dp, ComicInk),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(10.dp))
@@ -533,14 +560,13 @@ fun TutorialOverlayBanner(
                         .testTag("btn_skip_tutorial")
                 ) {
                     Text(
-                        text = "Пропустить",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = InkMuted,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        text = "Скрыть",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = InkCream,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                     )
                 }
             }
-            Text(step.instruction, style = MaterialTheme.typography.bodySmall, color = InkCream)
             Spacer(Modifier.height(4.dp))
             LinearProgressIndicator(
                 progress = { step.stepIndex / 5f },

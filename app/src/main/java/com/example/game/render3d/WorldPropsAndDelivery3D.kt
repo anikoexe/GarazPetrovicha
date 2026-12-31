@@ -26,7 +26,7 @@ fun buildPropertyEquipment3D(
     animTime: Float
 ) {
     val eq = property.installedEquipment.toSet()
-    val ink = Color(0xFF141822)
+    val ink = CARTOON_INK
 
     // 1. Warehouse Parts Racks along back-left wall!
     if (GarageEquipmentType.PARTS_RACKS.name in eq) {
@@ -46,10 +46,10 @@ fun buildPropertyEquipment3D(
         addWorldBox(quads, null, cam, -1.75f, 3.82f, -2.5f, 3.8f, 0.22f, 0.26f, Color(0xFF7CF5FF), outlineColor = ink, specular = true)
     }
 
-    // 3. Dyno Stand 4x4 Rollers recessed into Bay #1 floor!
+    // 3. Dyno Stand 4x4 Rollers recessed into Bay #1 floor (strictly LAYER_FLOOR_DECALS!)
     if (GarageEquipmentType.DYNO_STAND.name in eq) {
-        addWorldBox(quads, null, cam, -1.75f, 0.04f, -1.55f, 2.1f, 0.06f, 0.52f, Color(0xFFE64848), texture = tex.diamondPlate, textureAlpha = 0.55f, outlineColor = ink)
-        addWorldBox(quads, null, cam, -1.75f, 0.04f, 0.85f, 2.1f, 0.06f, 0.52f, Color(0xFFE64848), texture = tex.diamondPlate, textureAlpha = 0.55f, outlineColor = ink)
+        addWorldBox(quads, null, cam, -1.75f, 0.03f, -1.55f, 2.1f, 0.05f, 0.52f, Color(0xFFE64848), texture = tex.diamondPlate, textureAlpha = 0.55f, outlineColor = ink, renderLayer = LAYER_FLOOR_DECALS)
+        addWorldBox(quads, null, cam, -1.75f, 0.03f, 0.85f, 2.1f, 0.05f, 0.52f, Color(0xFFE64848), texture = tex.diamondPlate, textureAlpha = 0.55f, outlineColor = ink, renderLayer = LAYER_FLOOR_DECALS)
     }
 
     // 4. Tire Changer Machine near right wall!
@@ -65,16 +65,15 @@ fun buildPropertyEquipment3D(
         val lx = 5.05f; val lz = 2.65f
         addWorldBox(quads, null, cam, lx, 0.36f, lz, 0.88f, 0.44f, 1.75f, Color(0xFFE65C4F), outlineColor = ink, specular = true)
         addWorldBox(quads, null, cam, lx + 0.32f, 0.72f, lz, 0.24f, 0.54f, 1.75f, Color(0xFFC94438), outlineColor = ink)
-        // Little coffee table
         addWorldBox(quads, null, cam, lx - 0.85f, 0.32f, lz, 0.52f, 0.08f, 0.92f, Color(0xFFDEB680), outlineColor = ink)
     }
 
     // 6. Second Twin Copper Still Column when Mega Still installed!
     if (GarageEquipmentType.MEGA_STILL.name in eq) {
         val sx = 4.90f; val sz = -3.65f
-        addWorldCylinderY(quads, hits, cam, sx, 0.02f, sz, 0.42f, 1.18f, segments = 10, color = Color(0xFFE8813A), outlineColor = ink, target = FocusedTarget.MoonshineStill, specular = true)
+        addWorldCylinderY(quads, hits, cam, sx, 0.02f, sz, 0.42f, 1.18f, segments = 14, color = Color(0xFFE8813A), outlineColor = ink, target = FocusedTarget.MoonshineStill, specular = true)
         val glow = 0.7f + 0.3f * sin(animTime * 5f)
-        addWorldCylinderY(quads, null, cam, sx, 1.20f, sz, 0.24f, 0.36f, segments = 8, color = Color(0xFF2CE8B3).copy(alpha = glow), outlineColor = ink)
+        addWorldCylinderY(quads, null, cam, sx, 1.20f, sz, 0.24f, 0.36f, segments = 12, color = Color(0xFF2CE8B3).copy(alpha = glow), outlineColor = ink)
     }
 }
 

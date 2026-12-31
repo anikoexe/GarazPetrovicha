@@ -450,8 +450,8 @@ fun FirstPersonGarageWorld(
                 )
             }
 
-            // Sort far-to-near (X-Ray broken defects always on top)
-            quads.sortWith(compareBy<ProjectedQuad> { it.isXrayOverlay }.thenByDescending { it.depth })
+            // Sort strictly by renderLayer -> depth + depthBias (ZERO floor/shadow/window/wheel Z-fighting!)
+            quads.sortWith(compareBy<ProjectedQuad> { it.renderLayer }.thenByDescending { it.depth + it.depthBias })
 
             val composePath = Path()
             val nCanvas = drawContext.canvas.nativeCanvas
@@ -466,16 +466,16 @@ fun FirstPersonGarageWorld(
                 for (i in 1 until nPts) composePath.lineTo(q.points[i].x, q.points[i].y)
                 composePath.close()
 
-                // 1) Base 5-band dual-light cel color
+                // 1) Base crisp 3-band animated-cartoon cel fill
                 drawPath(composePath, color = q.fillColor, style = Fill)
 
-                // 2) TRUE 3D WORLD-SPACE PERSPECTIVE TEXTURE MAPPING (ZERO screen-locked sliding!)
+                // 2) TRUE 3D WORLD-SPACE PERSPECTIVE TEXTURE MAPPING
                 val worldTex = q.texture
                 val wantMainTex = worldTex != null && gfx.texturesEnabled && gfx.quality != GraphicsQuality.LOW
-                val wantHatch = q.isShadedSide && gfx.shadersEnabled && highOrUltra && worldTex == null
+                val wantHatch = q.isShadedSide && gfx.shadersEnabled && highOrUltra && worldTex == null && q.renderLayer == LAYER_OBJECTS
                 if (wantMainTex || wantHatch) {
                     val activeTex = if (wantMainTex) worldTex!! else textures.comicHatch
-                    val activeAlpha = if (wantMainTex) q.textureAlpha else 0.28f
+                    val activeAlpha = if (wantMainTex) q.textureAlpha else 0.24f
                     drawPerspectiveMappedTexture(
                         nCanvas = nCanvas,
                         nativePath = nativePath,
@@ -490,13 +490,38 @@ fun FirstPersonGarageWorld(
                     )
                 }
 
-                // 3) Glossy cartoon specular reflection streak + Fresnel rim edge
-                if (q.specular && nPts >= 4 && highOrUltra) {
+                // 3) Animated-Cartoon Diagonal Glass Shine Slashes (signature Pixar/Borderlands reflection!)
+                if (q.isGlass && nPts >= 4) {
+                    val p0 = q.points[0]
+                    val p1 = q.points[1]
+                    val p2 = q.points[2]
+                    val p3 = q.points[3]
+                    // First bold white shine streak across glass
+                    val s1a = Offset(p0.x + (p1.x - p0.x) * 0.22f, p0.y + (p1.y - p0.y) * 0.22f)
+                    val s1b = Offset(p3.x + (p2.x - p3.x) * 0.44f, p3.y + (p2.y - p3.y) * 0.44f)
                     drawLine(
-                        color = Color.White.copy(alpha = if (q.rimGlow) 0.36f else 0.22f),
+                        color = Color.White.copy(alpha = 0.48f),
+                        start = Offset(s1a.x + (s1b.x - s1a.x) * 0.14f, s1a.y + (s1b.y - s1a.y) * 0.14f),
+                        end = Offset(s1a.x + (s1b.x - s1a.x) * 0.86f, s1a.y + (s1b.y - s1a.y) * 0.86f),
+                        strokeWidth = 6.5f,
+                        cap = StrokeCap.Round
+                    )
+                    // Second thin companion glint
+                    val s2a = Offset(p0.x + (p1.x - p0.x) * 0.40f, p0.y + (p1.y - p0.y) * 0.40f)
+                    val s2b = Offset(p3.x + (p2.x - p3.x) * 0.62f, p3.y + (p2.y - p3.y) * 0.62f)
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.34f),
+                        start = Offset(s2a.x + (s2b.x - s2a.x) * 0.18f, s2a.y + (s2b.y - s2a.y) * 0.18f),
+                        end = Offset(s2a.x + (s2b.x - s2a.x) * 0.82f, s2a.y + (s2b.y - s2a.y) * 0.82f),
+                        strokeWidth = 3.0f,
+                        cap = StrokeCap.Round
+                    )
+                } else if (q.specular && nPts >= 4 && highOrUltra) {
+                    drawLine(
+                        color = Color.White.copy(alpha = if (q.rimGlow) 0.38f else 0.22f),
                         start = Offset((q.points[0].x + q.points[1].x) * 0.5f, (q.points[0].y + q.points[1].y) * 0.5f),
                         end = Offset((q.points[0].x + q.points[2].x) * 0.5f, (q.points[0].y + q.points[2].y) * 0.5f),
-                        strokeWidth = if (q.rimGlow) 3.6f else 2.6f,
+                        strokeWidth = if (q.rimGlow) 3.8f else 2.6f,
                         cap = StrokeCap.Round
                     )
                 }
@@ -526,7 +551,7 @@ fun FirstPersonGarageWorld(
                 }
             }
 
-            // 6. HARDWARE AGSL SHADER POST-PROCESSING (Bloom, Vignette, X-Ray Scanlines, Power Flicker, Glitch Static!)
+            // 6. HARDWARE AGSL SHADER POST-PROCESSING
             shaderEngine.drawPostProcessing(
                 scope = this,
                 timeSec = animTime,
@@ -555,7 +580,7 @@ fun FirstPersonGarageWorld(
                 nCanvas.drawText(callout.text, screenPos.x, screenPos.y, calloutPaint)
             }
 
-            // 8. Draw FIRST-PERSON HELD TOOL in bottom-right hand (sized cleanly for landscape)
+            // 8. Draw FIRST-PERSON HELD TOOL in bottom-right hand
             drawFirstPersonHeldTool(
                 tool = s.equippedTool,
                 walkBob = walkBob,
@@ -563,7 +588,7 @@ fun FirstPersonGarageWorld(
                 animTime = animTime
             )
 
-            // Center Crosshair Reticle
+            // Clean Stylized Cartoon Crosshair Reticle
             val centerX = size.width * 0.5f
             val centerY = size.height * 0.5f
             val focused = hits
@@ -575,11 +600,11 @@ fun FirstPersonGarageWorld(
                 .minByOrNull { it.depth }
                 ?.target
 
-            val reticleCol = if (focused != null) Color(0xFFFFC145) else Color.White.copy(alpha = 0.72f)
-            val reticleR = if (focused != null) 10f else 5.5f
-            drawCircle(color = Color(0xFF141822), radius = reticleR + 2.5f, center = Offset(centerX, centerY), style = Stroke(3f))
-            drawCircle(color = reticleCol, radius = reticleR, center = Offset(centerX, centerY), style = Stroke(2.4f))
-            drawCircle(color = reticleCol, radius = 2.2f, center = Offset(centerX, centerY))
+            val reticleCol = if (focused != null) Color(0xFFFFCA45) else Color.White.copy(alpha = 0.78f)
+            val reticleR = if (focused != null) 10.5f else 5.0f
+            drawCircle(color = CARTOON_INK, radius = reticleR + 2.6f, center = Offset(centerX, centerY), style = Stroke(3.2f))
+            drawCircle(color = reticleCol, radius = reticleR, center = Offset(centerX, centerY), style = Stroke(2.6f))
+            drawCircle(color = reticleCol, radius = 2.4f, center = Offset(centerX, centerY))
 
             hitBoxes.clear()
             hitBoxes.addAll(hits)
@@ -590,19 +615,18 @@ fun FirstPersonGarageWorld(
             }
         }
 
-        // FLOATING CARTOON VIRTUAL JOYSTICK (Bottom-Left — positioned cleanly for Landscape!)
+        // STYLIZED CARTOON VIRTUAL JOYSTICK (Bottom-Left)
         VirtualWalkJoystick(
             onMove = { x, y -> joyX = x; joyY = y },
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 18.dp, bottom = 18.dp)
+                .padding(start = 16.dp, bottom = 14.dp)
         )
     }
 }
 
 /**
- * Computes the EXACT 3x3 projective homography from UV texture coordinates -> projected 2D screen polygon,
- * locking the BitmapShader to the 3D surface in true perspective with zero screen-space sliding!
+ * Computes the EXACT 3x3 projective homography from UV texture coordinates -> projected 2D screen polygon.
  */
 private fun drawPerspectiveMappedTexture(
     nCanvas: android.graphics.Canvas,
@@ -619,7 +643,6 @@ private fun drawPerspectiveMappedTexture(
     val n = points.size
     if (n < 3 || uvPoints.size < n) return
 
-    // Skip degenerate tiny slivers so projective matrix stays numerically rock-solid
     val ax = points[1].x - points[0].x
     val ay = points[1].y - points[0].y
     val bx = points[2].x - points[0].x
@@ -627,7 +650,6 @@ private fun drawPerspectiveMappedTexture(
     if (abs(ax * by - ay * bx) < 6f) return
 
     val count = if (n >= 4) 4 else 3
-    // Pick well-spaced vertices on the same 3D plane for maximum homography stability
     val i0 = 0
     val i1 = if (n == 4) 1 else (n / 4).coerceAtLeast(1)
     val i2 = if (n == 4) 2 else (n / 2).coerceAtLeast(i1 + 1)
@@ -650,7 +672,6 @@ private fun drawPerspectiveMappedTexture(
     uvMatrix.reset()
     val ok = uvMatrix.setPolyToPoly(srcBuf, 0, dstBuf, 0, count)
     if (!ok) {
-        // Fallback to 3-point affine if 4 points were nearly collinear after clipping
         uvMatrix.reset()
         if (!uvMatrix.setPolyToPoly(srcBuf, 0, dstBuf, 0, 3)) return
     }
@@ -671,16 +692,18 @@ private fun VirtualWalkJoystick(
     onMove: (Float, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val maxRadiusPx = 78f
+    val maxRadiusPx = 74f
     var knobX by remember { mutableFloatStateOf(0f) }
     var knobY by remember { mutableFloatStateOf(0f) }
 
     Box(
         modifier = modifier
-            .size(104.dp)
+            .size(96.dp)
             .clip(CircleShape)
-            .background(Color(0xFF121622).copy(alpha = 0.52f))
-            .border(2.2.dp, Color(0xFFFFB020).copy(alpha = 0.70f), CircleShape)
+            .background(Color(0xFF191426).copy(alpha = 0.56f))
+            .border(3.dp, Color(0xFF140E1C), CircleShape)
+            .padding(2.dp)
+            .border(2.dp, Color(0xFFFFC145).copy(alpha = 0.72f), CircleShape)
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragEnd = {
@@ -710,11 +733,11 @@ private fun VirtualWalkJoystick(
     ) {
         Box(
             modifier = Modifier
-                .offset { IntOffset((knobX * 0.50f).roundToInt(), (knobY * 0.50f).roundToInt()) }
-                .size(46.dp)
+                .offset { IntOffset((knobX * 0.48f).roundToInt(), (knobY * 0.48f).roundToInt()) }
+                .size(44.dp)
                 .clip(CircleShape)
-                .background(Brush.radialGradient(listOf(Color(0xFFFFD86B), Color(0xFFFF961A))))
-                .border(2.4.dp, Color.White.copy(alpha = 0.80f), CircleShape)
+                .background(Brush.verticalGradient(listOf(Color(0xFFFFE07A), Color(0xFFFF981A))))
+                .border(2.6.dp, Color(0xFF1A1220), CircleShape)
         )
     }
 }
@@ -726,17 +749,16 @@ private fun DrawScope.drawSkyAndGarageBackdrop(
     yawDeg: Float,
     animTime: Float
 ) {
-    // Horizon moves naturally with camera pitch so background sky is also 3D-consistent!
     val horizonY = size.height * (0.52f + (pitchDeg / 65f) * 0.42f)
     val skyTop = when {
         scannerActive -> Color(0xFF072222)
         powerOutage -> Color(0xFF0E121C)
-        else -> Color(0xFF28558A)
+        else -> Color(0xFF2B67AC)
     }
     val skyMid = when {
         scannerActive -> Color(0xFF113C38)
         powerOutage -> Color(0xFF1D283E)
-        else -> Color(0xFF72B0E0)
+        else -> Color(0xFF83C6F2)
     }
     val groundBot = Color(0xFF202838)
 
@@ -748,7 +770,6 @@ private fun DrawScope.drawSkyAndGarageBackdrop(
         ),
         size = size
     )
-    // Stylized sun locked to yaw direction outside the open gate (yaw ~180 deg)!
     if (!scannerActive && !powerOutage) {
         val normYaw = ((yawDeg % 360f) + 360f) % 360f
         val relDeg = normYaw - 180f
@@ -757,7 +778,7 @@ private fun DrawScope.drawSkyAndGarageBackdrop(
             val sunY = horizonY - size.height * 0.24f
             drawCircle(
                 brush = Brush.radialGradient(
-                    listOf(Color(0xFFFFEEAA).copy(alpha = 0.45f), Color.Transparent),
+                    listOf(Color(0xFFFFF2B2).copy(alpha = 0.50f), Color.Transparent),
                     center = Offset(sunX, sunY),
                     radius = size.height * 0.36f
                 ),
@@ -784,15 +805,40 @@ private fun buildGarageRoom3D(
     property: OwnedProperty,
     propertySpec: PropertySpec
 ) {
-    val ink = Color(0xFF141822)
+    val ink = CARTOON_INK
     val renoBoost = property.renovationStage * 0.08f
-    val baseFloorA = lerpColor3D(Color(propertySpec.floorColorHex), Color(0xFF5D6F8A), renoBoost)
-    val baseFloorB = lerpColor3D(baseFloorA, Color(0xFF283042), 0.14f)
-    val baseWallBack = lerpColor3D(Color(propertySpec.wallColorHex), Color(0xFFDCE4F0), if (property.renovationStage >= 3) 0.18f else 0f)
-    val baseWallSide = lerpColor3D(baseWallBack, Color(0xFF222836), 0.10f)
+    val baseFloorA = lerpColor3D(Color(propertySpec.floorColorHex), Color(0xFF637692), renoBoost)
+    val baseFloorB = lerpColor3D(baseFloorA, Color(0xFF283042), 0.10f)
+    val baseWallBack = lerpColor3D(Color(propertySpec.wallColorHex), Color(0xFFE2EAF6), if (property.renovationStage >= 3) 0.18f else 0f)
+    val baseWallSide = lerpColor3D(baseWallBack, Color(0xFF222836), 0.08f)
     val posterAccent = Color(propertySpec.accentHex)
 
-    // 1. Subdivided Crisp Tiled Concrete / Renovated Epoxy Floor (6x6 clean 2m tiles -> zero perspective warp!)
+    // 0. Outside Sunny Street + Green Lawn + Fence + Cartoon Trees (strictly LAYER_OUTSIDE!)
+    addWorldQuad(
+        quads, null, cam,
+        Vec3(-9f, -0.02f, 10.6f), Vec3(9f, -0.02f, 10.6f), Vec3(9f, -0.02f, 5.7f), Vec3(-9f, -0.02f, 5.7f),
+        baseColor = Color(0xFF637282),
+        texture = tex.concreteFloor,
+        textureAlpha = 0.24f,
+        outlineColor = null,
+        doubleSided = true,
+        renderLayer = LAYER_OUTSIDE
+    )
+    addWorldQuad(
+        quads, null, cam,
+        Vec3(-11f, -0.01f, 14f), Vec3(11f, -0.01f, 14f), Vec3(11f, -0.01f, 10.6f), Vec3(-11f, -0.01f, 10.6f),
+        baseColor = Color(0xFF4CA45E),
+        outlineColor = null,
+        doubleSided = true,
+        renderLayer = LAYER_OUTSIDE
+    )
+    addWorldBox(quads, null, cam, 0f, 0.85f, 11.4f, 16f, 1.7f, 0.18f, Color(0xFF7B8FA6), texture = tex.corrugatedGate, textureAlpha = 0.52f, outlineColor = ink, renderLayer = LAYER_OUTSIDE)
+    for (tx in floatArrayOf(-5.2f, 5.4f)) {
+        addWorldCylinderY(quads, null, cam, tx, 0f, 12.2f, 0.24f, 2.5f, segments = 10, color = Color(0xFF76492D), outlineColor = ink, renderLayer = LAYER_OUTSIDE)
+        addWorldCylinderY(quads, null, cam, tx, 2.1f, 12.2f, 1.12f, 1.55f, segments = 12, color = Color(0xFF42B463), outlineColor = ink, renderLayer = LAYER_OUTSIDE)
+    }
+
+    // 1. Clean Seamless Workshop Floor (LAYER_ROOM_SHELL, NO crooked dark internal grid lines!)
     for (gx in -3..2) {
         for (gz in -2..2) {
             val x0 = gx * 2.0f; val x1 = x0 + 2.0f
@@ -803,38 +849,15 @@ private fun buildGarageRoom3D(
                 Vec3(x0, 0f, z1), Vec3(x1, 0f, z1), Vec3(x1, 0f, z0), Vec3(x0, 0f, z0),
                 baseColor = col,
                 texture = tex.concreteFloor,
-                textureAlpha = if (property.renovationStage >= 3) 0.42f else 0.68f,
-                outlineColor = Color(0xFF232B3A),
-                outlineW = 1.0f,
-                doubleSided = true
+                textureAlpha = if (property.renovationStage >= 3) 0.42f else 0.65f,
+                outlineColor = null,
+                doubleSided = true,
+                renderLayer = LAYER_ROOM_SHELL
             )
         }
     }
 
-    // Outside Sunny Street + Green Lawn + Stylized Fence + Cylindrical Cartoon Trees beyond open gates!
-    addWorldQuad(
-        quads, null, cam,
-        Vec3(-9f, -0.02f, 10.6f), Vec3(9f, -0.02f, 10.6f), Vec3(9f, -0.02f, 5.7f), Vec3(-9f, -0.02f, 5.7f),
-        baseColor = Color(0xFF5D6B7A),
-        texture = tex.concreteFloor,
-        textureAlpha = 0.25f,
-        outlineColor = null,
-        doubleSided = true
-    )
-    addWorldQuad(
-        quads, null, cam,
-        Vec3(-11f, -0.01f, 14f), Vec3(11f, -0.01f, 14f), Vec3(11f, -0.01f, 10.6f), Vec3(-11f, -0.01f, 10.6f),
-        baseColor = Color(0xFF478E56),
-        outlineColor = null,
-        doubleSided = true
-    )
-    addWorldBox(quads, null, cam, 0f, 0.85f, 11.4f, 16f, 1.7f, 0.18f, Color(0xFF7B8FA6), texture = tex.corrugatedGate, textureAlpha = 0.55f, outlineColor = ink)
-    for (tx in floatArrayOf(-5.2f, 5.4f)) {
-        addWorldCylinderY(quads, null, cam, tx, 0f, 12.2f, 0.22f, 2.5f, segments = 8, color = Color(0xFF6B442A), outlineColor = ink)
-        addWorldCylinderY(quads, null, cam, tx, 2.1f, 12.2f, 1.05f, 1.55f, segments = 8, color = Color(0xFF3FA35C), outlineColor = ink)
-    }
-
-    // 2. Subdivided Back & Side Walls (2 rows x 6 cols -> super crisp world-locked brick perspective!)
+    // 2. Seamless Subdivided Back & Side Walls (LAYER_ROOM_SHELL, NO internal grid lines!)
     val wallTexAlpha = if (propertySpec.id == "grandpa_garage" && property.renovationStage <= 2) 0.78f else 0.36f
     val rowHeights = arrayOf(0f to 2.1f, 2.1f to 4.2f)
     for ((y0, y1) in rowHeights) {
@@ -846,8 +869,9 @@ private fun buildGarageRoom3D(
                 baseColor = baseWallBack,
                 texture = tex.brickWall,
                 textureAlpha = wallTexAlpha,
-                outlineColor = ink.copy(alpha = 0.45f), outlineW = 1.0f,
-                doubleSided = true
+                outlineColor = null,
+                doubleSided = true,
+                renderLayer = LAYER_ROOM_SHELL
             )
         }
         for (seg in -2..2) {
@@ -858,8 +882,9 @@ private fun buildGarageRoom3D(
                 baseColor = baseWallSide,
                 texture = tex.brickWall,
                 textureAlpha = wallTexAlpha,
-                outlineColor = ink.copy(alpha = 0.45f), outlineW = 1.0f,
-                doubleSided = true
+                outlineColor = null,
+                doubleSided = true,
+                renderLayer = LAYER_ROOM_SHELL
             )
             addWorldQuad(
                 quads, null, cam,
@@ -867,56 +892,63 @@ private fun buildGarageRoom3D(
                 baseColor = baseWallSide,
                 texture = tex.brickWall,
                 textureAlpha = wallTexAlpha,
-                outlineColor = ink.copy(alpha = 0.45f), outlineW = 1.0f,
-                doubleSided = true
+                outlineColor = null,
+                doubleSided = true,
+                renderLayer = LAYER_ROOM_SHELL
             )
         }
     }
 
-    // Crisp Baseboard Concrete Plinth along bottom of all walls!
-    addWorldBox(quads, null, cam, 0f, 0.14f, -4.74f, 11.9f, 0.28f, 0.12f, Color(0xFF343E52), outlineColor = ink)
-    addWorldBox(quads, null, cam, -5.94f, 0.14f, 0.45f, 0.12f, 0.28f, 10.4f, Color(0xFF343E52), outlineColor = ink)
-    addWorldBox(quads, null, cam, 5.94f, 0.14f, 0.45f, 0.12f, 0.28f, 10.4f, Color(0xFF343E52), outlineColor = ink)
+    // Crisp Cartoon Architectural Corner Columns & Baseboard Plinth (frames the room cleanly!)
+    for (cx in floatArrayOf(-5.90f, 5.90f)) {
+        addWorldBox(quads, null, cam, cx, 2.10f, -4.70f, 0.22f, 4.20f, 0.22f, Color(0xFF333D52), outlineColor = ink, outlineW = 2.2f, renderLayer = LAYER_ROOM_SHELL, depthBias = -0.06f)
+        addWorldBox(quads, null, cam, cx, 2.10f, 5.52f, 0.22f, 4.20f, 0.22f, Color(0xFF333D52), outlineColor = ink, outlineW = 2.2f, renderLayer = LAYER_ROOM_SHELL, depthBias = -0.06f)
+    }
+    addWorldBox(quads, null, cam, 0f, 0.14f, -4.74f, 11.8f, 0.28f, 0.12f, Color(0xFF343E52), outlineColor = ink, outlineW = 2.0f, renderLayer = LAYER_ROOM_SHELL, depthBias = -0.04f)
+    addWorldBox(quads, null, cam, -5.94f, 0.14f, 0.45f, 0.12f, 0.28f, 10.3f, Color(0xFF343E52), outlineColor = ink, outlineW = 2.0f, renderLayer = LAYER_ROOM_SHELL, depthBias = -0.04f)
+    addWorldBox(quads, null, cam, 5.94f, 0.14f, 0.45f, 0.12f, 0.28f, 10.3f, Color(0xFF343E52), outlineColor = ink, outlineW = 2.0f, renderLayer = LAYER_ROOM_SHELL, depthBias = -0.04f)
 
-    // Garage Ceiling Panels, Steel Rafter Beams & Overhead Fluorescent Workshop Fixtures!
+    // Garage Ceiling Panels, Steel Rafter Beams & Overhead Warm Fluorescent Lamps
     for (gz in -2..2) {
         val z0 = gz * 2.1f - 0.6f; val z1 = z0 + 2.1f
         addWorldQuad(
             quads, null, cam,
             Vec3(-6.0f, 4.2f, z0), Vec3(6.0f, 4.2f, z0), Vec3(6.0f, 4.2f, z1), Vec3(-6.0f, 4.2f, z1),
             baseColor = if (property.renovationStage >= 3) Color(0xFF344157) else Color(0xFF283042),
-            outlineColor = Color(0xFF1E2534), outlineW = 1.0f,
-            doubleSided = true
+            outlineColor = null,
+            doubleSided = true,
+            renderLayer = LAYER_ROOM_SHELL
         )
     }
     for (bz in floatArrayOf(-3.2f, 0.2f, 3.6f)) {
-        addWorldBox(quads, null, cam, 0f, 4.06f, bz, 11.8f, 0.20f, 0.22f, Color(0xFF39465E), outlineColor = ink)
+        addWorldBox(quads, null, cam, 0f, 4.06f, bz, 11.8f, 0.20f, 0.22f, Color(0xFF3B4862), outlineColor = ink, outlineW = 2.0f, renderLayer = LAYER_ROOM_SHELL, depthBias = -0.06f)
     }
-    val lampFlicker = if (powerOutage && sin(animTime * 28f) > 0f) Color(0xFF3D4454) else if (property.renovationStage >= 3) Color(0xFFF2FCFF) else Color(0xFFFFE590)
+    val lampFlicker = if (powerOutage && sin(animTime * 28f) > 0f) Color(0xFF3D4454) else if (property.renovationStage >= 3) Color(0xFFF2FCFF) else Color(0xFFFFE899)
     for (lx in floatArrayOf(-1.75f, 2.65f)) {
-        addWorldBox(quads, null, cam, lx, 3.92f, 0f, 1.35f, 0.12f, 0.36f, Color(0xFF3B475C), outlineColor = ink)
-        addWorldBox(quads, null, cam, lx, 3.84f, 0f, 1.22f, 0.08f, 0.22f, lampFlicker, outlineColor = ink)
+        addWorldBox(quads, null, cam, lx, 3.92f, 0f, 1.35f, 0.12f, 0.36f, Color(0xFF3B475C), outlineColor = ink, renderLayer = LAYER_ROOM_SHELL, depthBias = -0.08f)
+        addWorldBox(quads, null, cam, lx, 3.84f, 0f, 1.22f, 0.08f, 0.22f, lampFlicker, outlineColor = ink, renderLayer = LAYER_ROOM_SHELL, depthBias = -0.10f)
         if (property.renovationStage >= 2) {
-            addWorldBox(quads, null, cam, lx, 3.86f, -2.6f, 1.22f, 0.10f, 0.24f, lampFlicker, outlineColor = ink)
+            addWorldBox(quads, null, cam, lx, 3.86f, -2.6f, 1.22f, 0.10f, 0.24f, lampFlicker, outlineColor = ink, renderLayer = LAYER_ROOM_SHELL, depthBias = -0.10f)
         }
     }
 
-    // Bright Cartoon Wall Poster + Detailed Pegboard with Hanging Wrenches!
-    addWorldBox(quads, null, cam, -1.6f, 2.52f, -4.74f, 2.1f, 1.25f, 0.06f, Color(0xFF1E2533), outlineColor = ink, outlineW = 2.4f)
+    // Bright Cartoon Wall Poster + Detailed Pegboard with Hanging Wrenches
+    addWorldBox(quads, null, cam, -1.6f, 2.52f, -4.74f, 2.1f, 1.25f, 0.06f, Color(0xFF1E2533), outlineColor = ink, outlineW = 2.4f, renderLayer = LAYER_ROOM_SHELL, depthBias = -0.08f)
     addWorldQuad(
         quads, null, cam,
         Vec3(-2.55f, 1.98f, -4.70f), Vec3(-0.65f, 1.98f, -4.70f), Vec3(-0.65f, 3.06f, -4.70f), Vec3(-2.55f, 3.06f, -4.70f),
         baseColor = posterAccent,
         outlineColor = ink, outlineW = 2.2f,
-        doubleSided = true
+        doubleSided = false,
+        renderLayer = LAYER_ROOM_SHELL,
+        depthBias = -0.12f
     )
-    // Tool Pegboard above Workbench on Left Wall!
-    addWorldBox(quads, hits, cam, -5.90f, 2.08f, -1.6f, 0.08f, 1.16f, 2.50f, Color(0xFF36435A), texture = tex.pegboard, textureAlpha = 0.85f, outlineColor = ink, target = FocusedTarget.Workbench)
-    addWorldBox(quads, null, cam, -5.84f, 2.15f, -2.2f, 0.06f, 0.55f, 0.10f, Color(0xFFFFB020), outlineColor = ink)
-    addWorldBox(quads, null, cam, -5.84f, 2.10f, -1.6f, 0.06f, 0.48f, 0.12f, Color(0xFFE65C4F), outlineColor = ink)
-    addWorldBox(quads, null, cam, -5.84f, 2.18f, -1.0f, 0.06f, 0.58f, 0.09f, Color(0xFF8CC5FF), outlineColor = ink)
+    addWorldBox(quads, hits, cam, -5.90f, 2.08f, -1.6f, 0.08f, 1.16f, 2.50f, Color(0xFF36435A), texture = tex.pegboard, textureAlpha = 0.85f, outlineColor = ink, target = FocusedTarget.Workbench, renderLayer = LAYER_ROOM_SHELL, depthBias = -0.08f)
+    addWorldBox(quads, null, cam, -5.84f, 2.15f, -2.2f, 0.06f, 0.55f, 0.10f, Color(0xFFFFB020), outlineColor = ink, renderLayer = LAYER_ROOM_SHELL, depthBias = -0.12f)
+    addWorldBox(quads, null, cam, -5.84f, 2.10f, -1.6f, 0.06f, 0.48f, 0.12f, Color(0xFFE65C4F), outlineColor = ink, renderLayer = LAYER_ROOM_SHELL, depthBias = -0.12f)
+    addWorldBox(quads, null, cam, -5.84f, 2.18f, -1.0f, 0.06f, 0.58f, 0.09f, Color(0xFF8CC5FF), outlineColor = ink, renderLayer = LAYER_ROOM_SHELL, depthBias = -0.12f)
 
-    // Interactive 3D WALL FUSE BOX (Электрощиток — sparks red during POWER_OUTAGE!)
+    // Interactive 3D WALL FUSE BOX
     val fusePulse = if (powerOutage) 0.5f + 0.5f * sin(animTime * 14f) else 0f
     val fuseCol = if (powerOutage) lerpColor3D(Color(0xFF607085), Color(0xFFFF384D), fusePulse) else Color(0xFF7B8CA4)
     addWorldBox(
@@ -927,12 +959,12 @@ private fun buildGarageRoom3D(
         texture = if (powerOutage) tex.hazardStripe else null,
         textureAlpha = 0.45f,
         outlineColor = if (powerOutage) Color(0xFFFFD15C) else ink,
-        outlineW = if (powerOutage) 3.2f else 2.0f,
+        outlineW = if (powerOutage) 3.2f else 2.2f,
         target = FocusedTarget.FuseBox,
         isXrayOverlay = powerOutage
     )
 
-    // Interactive 3D IRIDESCENT OIL SPILL PUDDLE on concrete floor during OIL_SPILL hazard!
+    // Interactive 3D IRIDESCENT OIL SPILL PUDDLE strictly on LAYER_FLOOR_DECALS!
     if (oilSpillActive) {
         val ox = 0.55f; val oz = 1.40f
         addWorldQuad(
@@ -948,15 +980,16 @@ private fun buildGarageRoom3D(
             outlineW = 2.8f,
             target = FocusedTarget.OilSpill,
             doubleSided = true,
-            specular = true
+            specular = true,
+            renderLayer = LAYER_FLOOR_DECALS
         )
     }
 
-    // Detailed Smooth Cylindrical Oil Drum + Stacked Round Spare Tires!
-    addWorldCylinderY(quads, null, cam, -5.25f, 0.02f, 2.55f, 0.34f, 0.94f, segments = 10, color = Color(0xFFD03E3E), outlineColor = ink, specular = true)
-    addWorldCylinderY(quads, null, cam, -5.25f, 0.42f, 2.55f, 0.355f, 0.14f, segments = 10, color = Color(0xFFFFC145), outlineColor = null)
+    // Smooth Cylindrical Oil Drum + Stacked Round Spare Tires (cleanly culled 14-segment cylinders!)
+    addWorldCylinderY(quads, null, cam, -5.25f, 0.02f, 2.55f, 0.34f, 0.94f, segments = 14, color = Color(0xFFD64242), outlineColor = ink, specular = true)
+    addWorldCylinderY(quads, null, cam, -5.25f, 0.42f, 2.55f, 0.352f, 0.14f, segments = 14, color = Color(0xFFFFC145), outlineColor = null, depthBias = -0.02f)
     for (ti in 0..2) {
-        addWorldCylinderY(quads, null, cam, 5.20f, 0.02f + ti * 0.27f, -3.55f, 0.37f, 0.24f, segments = 10, color = Color(0xFF20252F), outlineColor = ink)
+        addWorldCylinderY(quads, null, cam, 5.20f, 0.02f + ti * 0.27f, -3.55f, 0.37f, 0.24f, segments = 14, color = Color(0xFF212632), outlineColor = ink)
     }
 
     // 3. Front Roll-Up Corrugated Gates (z = +5.6)
@@ -968,7 +1001,9 @@ private fun buildGarageRoom3D(
         color = Color(0xFF5A6D8A),
         texture = tex.corrugatedGate,
         textureAlpha = 0.78f,
-        outlineColor = ink, outlineW = 2.2f
+        outlineColor = ink, outlineW = 2.4f,
+        renderLayer = LAYER_ROOM_SHELL,
+        depthBias = -0.04f
     )
     val gate2Lift = gate2Open * 2.9f
     addWorldBox(
@@ -978,14 +1013,16 @@ private fun buildGarageRoom3D(
         color = Color(0xFF4F7A6F),
         texture = tex.corrugatedGate,
         textureAlpha = 0.78f,
-        outlineColor = ink, outlineW = 2.2f,
-        target = FocusedTarget.GarageGate
+        outlineColor = ink, outlineW = 2.4f,
+        target = FocusedTarget.GarageGate,
+        renderLayer = LAYER_ROOM_SHELL,
+        depthBias = -0.04f
     )
 
-    // Hazard-striped Safety Bay Borders around Bay #1 and Bay #2
-    addWorldBox(quads, null, cam, -3.55f, 0.02f, -0.35f, 0.16f, 0.02f, 4.8f, Color(0xFFFFB020), texture = tex.hazardStripe, textureAlpha = 0.82f, outlineColor = null)
-    addWorldBox(quads, null, cam, 0.05f, 0.02f, -0.35f, 0.16f, 0.02f, 4.8f, Color(0xFFFFB020), texture = tex.hazardStripe, textureAlpha = 0.82f, outlineColor = null)
-    addWorldBox(quads, null, cam, 4.45f, 0.02f, 0.2f, 0.16f, 0.02f, 4.6f, Color(0xFF2CE8B3), outlineColor = null)
+    // Hazard-striped Safety Bay Borders strictly on LAYER_FLOOR_DECALS!
+    addWorldQuad(quads, null, cam, Vec3(-3.63f, 0.012f, 2.05f), Vec3(-3.47f, 0.012f, 2.05f), Vec3(-3.47f, 0.012f, -2.75f), Vec3(-3.63f, 0.012f, -2.75f), Color(0xFFFFB020), texture = tex.hazardStripe, textureAlpha = 0.82f, outlineColor = null, doubleSided = true, renderLayer = LAYER_FLOOR_DECALS)
+    addWorldQuad(quads, null, cam, Vec3(-0.03f, 0.012f, 2.05f), Vec3(0.13f, 0.012f, 2.05f), Vec3(0.13f, 0.012f, -2.75f), Vec3(-0.03f, 0.012f, -2.75f), Color(0xFFFFB020), texture = tex.hazardStripe, textureAlpha = 0.82f, outlineColor = null, doubleSided = true, renderLayer = LAYER_FLOOR_DECALS)
+    addWorldQuad(quads, null, cam, Vec3(4.37f, 0.012f, 2.50f), Vec3(4.53f, 0.012f, 2.50f), Vec3(4.53f, 0.012f, -2.10f), Vec3(4.37f, 0.012f, -2.10f), Color(0xFF2CE8B3), outlineColor = null, doubleSided = true, renderLayer = LAYER_FLOOR_DECALS)
 
     // 4. Bay #1 Hydraulic Lift Posts & Interactive Lift Control Lever
     for (side in floatArrayOf(-3.45f, -0.05f)) {
@@ -993,10 +1030,10 @@ private fun buildGarageRoom3D(
             quads, if (side > -1f) hits else null, cam,
             side, 1.55f, -0.35f,
             0.26f, 3.1f, 0.28f,
-            color = Color(0xFFE86A28),
+            color = Color(0xFFEB6D2A),
             texture = tex.diamondPlate,
-            textureAlpha = 0.42f,
-            outlineColor = ink, outlineW = 2.2f,
+            textureAlpha = 0.40f,
+            outlineColor = ink, outlineW = 2.4f,
             target = if (side > -1f) FocusedTarget.LiftLever else null
         )
         val armX = if (side < -1.75f) side + 0.56f else side - 0.56f
@@ -1007,49 +1044,46 @@ private fun buildGarageRoom3D(
         0.10f, 1.35f, -0.15f,
         0.20f, 0.32f, 0.18f,
         color = if (liftHeight > 0.2f) Color(0xFF4CE06A) else Color(0xFFFFB020),
-        outlineColor = ink, outlineW = 2.2f,
+        outlineColor = ink, outlineW = 2.4f,
         target = FocusedTarget.LiftLever
     )
 
-    // 5. Wooden Tool Workbench + Red Mechanic Drawer Cabinet + Bench Vise!
+    // 5. Wooden Tool Workbench + Red Mechanic Drawer Cabinet + Bench Vise
     addWorldBox(
         quads, hits, cam,
         -5.25f, 0.90f, -1.6f,
         1.15f, 0.14f, 3.0f,
-        color = Color(0xFFA86D3E),
+        color = Color(0xFFAF7342),
         texture = tex.woodBench,
         textureAlpha = 0.85f,
-        outlineColor = ink, outlineW = 2.2f,
+        outlineColor = ink, outlineW = 2.4f,
         target = FocusedTarget.Workbench
     )
     addWorldBox(quads, hits, cam, -5.25f, 0.44f, -2.85f, 0.16f, 0.86f, 0.16f, Color(0xFF475570), outlineColor = ink, target = FocusedTarget.Workbench)
     addWorldBox(quads, hits, cam, -5.25f, 0.44f, -0.35f, 0.16f, 0.86f, 0.16f, Color(0xFF475570), outlineColor = ink, target = FocusedTarget.Workbench)
-    // Red Tool Chest with 3 silver drawer handles
-    addWorldBox(quads, hits, cam, -5.20f, 1.24f, -2.2f, 0.56f, 0.52f, 0.95f, Color(0xFFD93B48), outlineColor = ink, target = FocusedTarget.Workbench, specular = true)
+    addWorldBox(quads, hits, cam, -5.20f, 1.24f, -2.2f, 0.56f, 0.52f, 0.95f, Color(0xFFDF3E4C), outlineColor = ink, outlineW = 2.2f, target = FocusedTarget.Workbench, specular = true)
     for (dh in 0..2) {
-        addWorldBox(quads, null, cam, -4.90f, 1.10f + dh * 0.14f, -2.2f, 0.04f, 0.035f, 0.62f, Color(0xFFE4EEF8), outlineColor = ink, outlineW = 1.0f)
+        addWorldBox(quads, null, cam, -4.90f, 1.10f + dh * 0.14f, -2.2f, 0.04f, 0.035f, 0.62f, Color(0xFFE8F2FC), outlineColor = ink, outlineW = 1.2f, depthBias = -0.08f)
     }
-    // Steel Bench Vise on right end of workbench
     addWorldBox(quads, null, cam, -4.95f, 1.06f, -0.65f, 0.28f, 0.20f, 0.24f, Color(0xFF3A7BD5), outlineColor = ink, specular = true)
 
     // 6. Grandpa's Smooth Cylindrical Copper Moonshine Still in Back-Right Corner!
     val shake = if (stillOverpressure) sin(animTime * 42f) * 0.05f else 0f
     val stX = 3.85f + shake; val stZ = -3.65f
-    val copperCol = if (stillOverpressure) Color(0xFFFF5242) else Color(0xFFE27B38)
+    val copperCol = if (stillOverpressure) Color(0xFFFF5242) else Color(0xFFE67F3A)
     addWorldCylinderY(
         quads, hits, cam,
         stX, 0.02f, stZ,
-        radius = 0.48f, height = 1.06f, segments = 10,
+        radius = 0.48f, height = 1.06f, segments = 14,
         color = copperCol,
         outlineColor = if (stillOverpressure) Color(0xFFFFD15C) else ink,
-        outlineW = 1.8f,
+        outlineW = 2.2f,
         target = FocusedTarget.MoonshineStill,
         specular = true
     )
-    addWorldCylinderY(quads, hits, cam, stX, 1.08f, stZ, 0.30f, 0.42f, segments = 10, color = Color(0xFFF5A358), outlineColor = ink, target = FocusedTarget.MoonshineStill, specular = true)
+    addWorldCylinderY(quads, hits, cam, stX, 1.08f, stZ, 0.30f, 0.42f, segments = 14, color = Color(0xFFF6A85C), outlineColor = ink, target = FocusedTarget.MoonshineStill, specular = true)
     val jarCol = if (scannerActive || stillOverpressure) Color(0xFF34F5C0) else Color(0xFF28CFA2)
-    addWorldCylinderY(quads, hits, cam, stX - 0.68f, 0.02f, stZ + 0.35f, 0.22f, 0.72f, segments = 8, color = jarCol, outlineColor = ink, target = FocusedTarget.MoonshineStill, specular = true)
-    // Copper cooling bridge pipe
+    addWorldCylinderY(quads, hits, cam, stX - 0.68f, 0.02f, stZ + 0.35f, 0.22f, 0.72f, segments = 12, color = jarCol, outlineColor = ink, target = FocusedTarget.MoonshineStill, specular = true)
     addWorldBox(quads, null, cam, stX - 0.35f, 1.32f, stZ + 0.18f, 0.76f, 0.09f, 0.09f, Color(0xFFF29A4E), outlineColor = ink, specular = true)
     val ph = (animTime * (if (stillOverpressure) 2.6f else 1.1f)) % 1f
     addWorldBox(
@@ -1080,42 +1114,56 @@ private fun buildCustomerCarAndNpc3D(
     playerX: Float,
     playerZ: Float
 ) {
-    val ink = Color(0xFF141822)
+    val ink = CARTOON_INK
     val bodyCol = Color(cust.bodyColorHex)
     val target = FocusedTarget.CustomerHotspot(
         title = "${cust.job.carLabel} (${cust.job.neighborName})",
         actionHint = "${cust.job.actionVerb} (${cust.progress}/${cust.job.requiredTaps})"
     )
 
-    addGroundShadow(quads, cam, centerX, centerZ, 1.95f, 3.85f, alpha = 0.36f)
-    addWorldBox(quads, hits, cam, centerX, 0.68f, centerZ, 1.62f, 0.56f, 3.55f, bodyCol, outlineColor = ink, outlineW = 2.0f, target = target, specular = true)
+    addGroundShadow(quads, cam, centerX, centerZ, 1.95f, 3.85f, alpha = 0.38f)
+    addWorldBox(quads, hits, cam, centerX, 0.68f, centerZ, 1.62f, 0.56f, 3.55f, bodyCol, outlineColor = ink, outlineW = 2.4f, target = target, specular = true)
     addWorldTrapezoid(
         quads, null, cam,
         tx = centerX, baseY = 0.96f, tz = centerZ,
         height = 0.54f,
         bottomW = 1.46f, bottomFrontZ = 0.72f, bottomBackZ = -1.02f,
         topW = 1.24f, topFrontZ = 0.36f, topBackZ = -0.78f,
-        color = bodyCol, outlineColor = ink, outlineW = 2.0f, specular = true
+        color = bodyCol, outlineColor = ink, outlineW = 2.4f, specular = true
     )
-    // Windshield on neighbor's car
+    // Glossy cartoon windshield & rear window (single-sided, depth-biased!)
     addWorldQuad(
         quads, null, cam,
         Vec3(centerX - 0.62f, 1.02f, centerZ + 0.73f),
         Vec3(centerX + 0.62f, 1.02f, centerZ + 0.73f),
         Vec3(centerX + 0.52f, 1.44f, centerZ + 0.37f),
         Vec3(centerX - 0.52f, 1.44f, centerZ + 0.37f),
-        baseColor = Color(0xFF8BE2FA),
-        outlineColor = ink, outlineW = 1.6f,
-        doubleSided = true, specular = true
+        baseColor = Color(0xFF83DDFB),
+        outlineColor = ink, outlineW = 2.0f,
+        doubleSided = false, specular = true, isGlass = true, depthBias = -0.20f
     )
-    // Smooth 12-segment 5-spoke wheels on customer car!
+    addWorldQuad(
+        quads, null, cam,
+        Vec3(centerX + 0.60f, 1.02f, centerZ - 1.03f),
+        Vec3(centerX - 0.60f, 1.02f, centerZ - 1.03f),
+        Vec3(centerX - 0.50f, 1.44f, centerZ - 0.79f),
+        Vec3(centerX + 0.50f, 1.44f, centerZ - 0.79f),
+        baseColor = Color(0xFF83DDFB),
+        outlineColor = ink, outlineW = 1.8f,
+        doubleSided = false, specular = true, isGlass = true, depthBias = -0.20f
+    )
+    // Round cartoon headlights on neighbor's car
+    for (side in floatArrayOf(-1f, 1f)) {
+        addWorldCircleZ(quads, null, cam, centerX + side * 0.52f, 0.74f, centerZ + 1.80f, 0.12f, 1f, 12, Color(0xFFFFEE88), outlineColor = ink, isGlass = true, depthBias = -0.20f)
+    }
+    // Smooth 16-segment 5-spoke wheels on customer car!
     for (wz in floatArrayOf(centerZ + 1.1f, centerZ - 1.05f)) {
         for (side in floatArrayOf(-1f, 1f)) {
             addWorldWheelOctagon(
                 quads, null, cam,
                 cx = centerX + side * 0.84f, cy = 0.33f, cz = wz,
-                width = 0.22f, outerRadius = 0.33f, rimRadius = 0.20f,
-                tireColor = Color(0xFF21252E), rimColor = Color(0xFFD2DCE8),
+                width = 0.22f, outerRadius = 0.33f, rimRadius = 0.21f,
+                tireColor = Color(0xFF212530), rimColor = Color(0xFFD8E4F2),
                 outlineColor = ink, sideSign = side
             )
         }

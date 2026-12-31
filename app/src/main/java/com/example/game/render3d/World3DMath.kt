@@ -4,10 +4,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import com.example.game.model.PartType
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+const val LAYER_OUTSIDE = 0
+const val LAYER_ROOM_SHELL = 1
+const val LAYER_FLOOR_DECALS = 2
+const val LAYER_OBJECTS = 3
+const val LAYER_XRAY = 4
+
+val CARTOON_INK = Color(0xFF1B1424)
 
 data class Vec3(val x: Float, val y: Float, val z: Float)
 
@@ -26,7 +35,7 @@ sealed class FocusedTarget(val label: String, val subLabel: String) {
     data object LiftLever : FocusedTarget("Пульт подъёмника", "Поднять / опустить машину")
     data object Grandpa : FocusedTarget("Дед Петрович", "Поговорить / Чокнуться")
     data object MoonshineStill : FocusedTarget("Медный аппарат Деда", "Поддать жару / Слить партию")
-    data object Workbench : FocusedTarget("Верстак и Инструменты", "Прокачка инструментов и тюнинг")
+    data object Workbench : FocusedTarget("Верстак и Тюнинг", "Инструменты, покраска и тюнинг")
     data class CustomerHotspot(val title: String, val actionHint: String) :
         FocusedTarget(title, actionHint)
     data object GarageGate : FocusedTarget("Ворота бокса №2", "Загнать машину соседа на халтурку")
@@ -39,8 +48,10 @@ sealed class FocusedTarget(val label: String, val subLabel: String) {
 }
 
 /**
- * Projected 3D polygon with EXACT clipped texture UV coordinates for perspective-locked
- * world-space texture mapping (Matrix.setPolyToPoly + BitmapShader.setLocalMatrix)!
+ * Projected 3D polygon with:
+ * - Explicit [renderLayer] & [depthBias] so floors, shadows, decals, windows, and wheels NEVER clip crookedly!
+ * - Exact clipped world-space UV coordinates for perspective-locked textures.
+ * - Stylized cartoon cel-shading flags ([specular], [isGlass], [isShadedSide], [rimGlow]).
  */
 data class ProjectedQuad(
     val points: List<Offset>,
@@ -49,13 +60,16 @@ data class ProjectedQuad(
     val fillColor: Color,
     val texture: WorldTexture? = null,
     val textureAlpha: Float = 0.55f,
-    val outlineColor: Color? = Color(0xFF141822),
-    val outlineWidth: Float = 1.8f,
+    val outlineColor: Color? = CARTOON_INK,
+    val outlineWidth: Float = 2.0f,
     val target: FocusedTarget? = null,
     val isXrayOverlay: Boolean = false,
     val specular: Boolean = false,
     val isShadedSide: Boolean = false,
-    val rimGlow: Boolean = false
+    val rimGlow: Boolean = false,
+    val isGlass: Boolean = false,
+    val renderLayer: Int = LAYER_OBJECTS,
+    val depthBias: Float = 0f
 )
 
 data class TargetHitBox(
@@ -67,7 +81,7 @@ data class TargetHitBox(
 )
 
 /**
- * First-person perspective camera tuned for crisp widescreen horizontal gameplay!
+ * First-person perspective camera tuned for clean, distortion-free widescreen horizontal gameplay.
  */
 class FpsCamera(
     val pos: Vec3,
@@ -80,8 +94,8 @@ class FpsCamera(
     val forward: Vec3
     val right: Vec3
     val up: Vec3
-    // Widescreen-balanced focal length so horizontal view feels wide and distortion-free
-    val focal: Float = min(width, height) * 0.96f * fovScale.coerceIn(0.72f, 1.30f)
+    // Clean, undistorted landscape focal length (eliminates fisheye edge warping)
+    val focal: Float = min(width, height) * 1.08f * fovScale.coerceIn(0.76f, 1.28f)
     val cx: Float = width * 0.5f
     val cy: Float = height * 0.5f
 
@@ -134,8 +148,8 @@ class FpsCamera(
     }
 }
 
-private val KEY_LIGHT = normalize(Vec3(0.30f, 0.90f, 0.32f))   // Warm overhead garage lamp
-private val FILL_LIGHT = normalize(Vec3(-0.42f, 0.36f, 0.83f)) // Cool outdoor daylight from gates
+private val KEY_LIGHT = normalize(Vec3(0.32f, 0.88f, 0.35f))   // Warm golden garage ceiling lamp
+private val FILL_LIGHT = normalize(Vec3(-0.45f, 0.34f, 0.82f)) // Cool outdoor daylight from open gates
 
 private val CUBE_QUADS = arrayOf(
     intArrayOf(4, 5, 6, 7), // +Z
@@ -147,10 +161,9 @@ private val CUBE_QUADS = arrayOf(
 )
 
 /**
- * Exact 3D Sutherland-Hodgman near-plane clipping that interpolates texture UV coordinates
- * linearly in 3D camera space before perspective divide -> 100% perspective-accurate UVs!
+ * Exact 3D Sutherland-Hodgman near-plane clipping with UV interpolation.
  */
-fun clipPolygonNearWithUV(camPts: List<CamVertexUV>, nearZ: Float = 0.20f): List<CamVertexUV> {
+fun clipPolygonNearWithUV(camPts: List<CamVertexUV>, nearZ: Float = 0.22f): List<CamVertexUV> {
     if (camPts.isEmpty()) return emptyList()
     val out = ArrayList<CamVertexUV>(camPts.size + 2)
     var prev = camPts.last()
@@ -189,6 +202,131 @@ fun clipPolygonNearWithUV(camPts: List<CamVertexUV>, nearZ: Float = 0.20f): List
     return out
 }
 
+private fun applyCartoonCelShading(
+    baseColor: Color,
+    normal: Vec3,
+    cam: FpsCamera,
+    centerWorld: Vec3,
+    specular: Boolean
+): Triple<Color, Float, Float> {
+    val ndotKey = normal.x * KEY_LIGHT.x + normal.y * KEY_LIGHT.y + normal.z * KEY_LIGHT.z
+    val ndotFill = (normal.x * FILL_LIGHT.x + normal.y * FILL_LIGHT.y + normal.z * FILL_LIGHT.z).coerceAtLeast(0f)
+
+    val viewDir = normalize(sub(cam.pos, centerWorld))
+    val ndotV = abs(normal.x * viewDir.x + normal.y * viewDir.y + normal.z * viewDir.z)
+    val rim = if (specular && ndotV < 0.42f && ndotKey > -0.15f) 0.14f else 0f
+
+    // Crisp, punchy 3-band animated-cartoon cel ramp (warm highlight / vibrant mid / cool shadow)
+    val band = when {
+        ndotKey > 0.56f -> 1.16f
+        ndotKey > 0.10f -> 1.00f
+        ndotKey > -0.24f -> 0.80f
+        else -> 0.65f
+    }
+    val warmR = if (ndotKey > 0.45f) 0.055f else 0f
+    val warmG = if (ndotKey > 0.45f) 0.035f else 0f
+    val coolB = if (ndotKey < 0.08f) 0.06f + ndotFill * 0.05f else ndotFill * 0.03f
+    val shaded = Color(
+        red = (baseColor.red * band + warmR + rim).coerceIn(0f, 1f),
+        green = (baseColor.green * band + warmG + rim).coerceIn(0f, 1f),
+        blue = (baseColor.blue * band + coolB + rim * 1.08f).coerceIn(0f, 1f),
+        alpha = baseColor.alpha
+    )
+    return Triple(shaded, ndotKey, rim)
+}
+
+/**
+ * Adds a smooth convex 3D polygon (N vertices, CCW outward winding!) — ideal for smooth round
+ * wheel sidewalls, alloy rims, circular classic headlights, and cylinder caps with ZERO internal seam lines!
+ */
+fun addWorldPolygon(
+    quads: MutableList<ProjectedQuad>,
+    hits: MutableList<TargetHitBox>?,
+    cam: FpsCamera,
+    worldVerts: List<Vec3>,
+    baseColor: Color,
+    outlineColor: Color? = CARTOON_INK,
+    outlineW: Float = 2.0f,
+    target: FocusedTarget? = null,
+    isXrayOverlay: Boolean = false,
+    doubleSided: Boolean = false,
+    specular: Boolean = false,
+    isGlass: Boolean = false,
+    renderLayer: Int = LAYER_OBJECTS,
+    depthBias: Float = 0f
+) {
+    if (worldVerts.size < 3) return
+    val camPts = ArrayList<CamVertexUV>(worldVerts.size)
+    var anyFront = false
+    for (w in worldVerts) {
+        val c = cam.toCameraSpace(w)
+        if (c.z >= 0.22f) anyFront = true
+        camPts.add(CamVertexUV(c.x, c.y, c.z, 0f, 0f))
+    }
+    if (!anyFront) return
+
+    val clipped = clipPolygonNearWithUV(camPts)
+    if (clipped.size < 3) return
+
+    val screenPts = ArrayList<Offset>(clipped.size)
+    val uvPts = ArrayList<Offset>(clipped.size)
+    var avgDepth = 0f
+    for (cp in clipped) {
+        screenPts.add(cam.projectCamSpaceUV(cp))
+        uvPts.add(Offset.Zero)
+        avgDepth += cp.z
+    }
+    avgDepth /= clipped.size
+
+    if (!doubleSided && !isXrayOverlay) {
+        val ax = screenPts[1].x - screenPts[0].x
+        val ay = screenPts[1].y - screenPts[0].y
+        val bx = screenPts[2].x - screenPts[0].x
+        val by = screenPts[2].y - screenPts[0].y
+        if (ax * by - ay * bx >= 0f) return
+    }
+
+    var cx = 0f; var cy = 0f; var cz = 0f
+    for (w in worldVerts) { cx += w.x; cy += w.y; cz += w.z }
+    val inv = 1f / worldVerts.size
+    val centerWorld = Vec3(cx * inv, cy * inv, cz * inv)
+    val normal = normalize(cross(sub(worldVerts[1], worldVerts[0]), sub(worldVerts[2], worldVerts[0])))
+    val (shaded, ndotKey, rim) = applyCartoonCelShading(baseColor, normal, cam, centerWorld, specular)
+
+    quads.add(
+        ProjectedQuad(
+            points = screenPts,
+            uvPoints = uvPts,
+            depth = avgDepth,
+            fillColor = shaded,
+            texture = null,
+            textureAlpha = 0f,
+            outlineColor = outlineColor,
+            outlineWidth = outlineW,
+            target = target,
+            isXrayOverlay = isXrayOverlay,
+            specular = specular && ndotKey > 0.35f,
+            isShadedSide = ndotKey < -0.18f && !isXrayOverlay && baseColor.alpha > 0.85f,
+            rimGlow = rim > 0.05f,
+            isGlass = isGlass,
+            renderLayer = if (isXrayOverlay) LAYER_XRAY else renderLayer,
+            depthBias = depthBias
+        )
+    )
+
+    if (hits != null && target != null) {
+        var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        for (p in screenPts) {
+            if (p.x < minX) minX = p.x
+            if (p.x > maxX) maxX = p.x
+            if (p.y < minY) minY = p.y
+            if (p.y > maxY) maxY = p.y
+        }
+        hits.add(TargetHitBox(target, minX - 10f, minY - 10f, maxX + 10f, maxY + 10f, avgDepth + depthBias, cam.distTo(centerWorld)))
+    }
+}
+
 fun addWorldQuad(
     quads: MutableList<ProjectedQuad>,
     hits: MutableList<TargetHitBox>?,
@@ -197,20 +335,22 @@ fun addWorldQuad(
     baseColor: Color,
     texture: WorldTexture? = null,
     textureAlpha: Float = 0.55f,
-    outlineColor: Color? = Color(0xFF141822),
-    outlineW: Float = 1.8f,
+    outlineColor: Color? = CARTOON_INK,
+    outlineW: Float = 2.0f,
     target: FocusedTarget? = null,
     isXrayOverlay: Boolean = false,
     doubleSided: Boolean = false,
-    specular: Boolean = false
+    specular: Boolean = false,
+    isGlass: Boolean = false,
+    renderLayer: Int = LAYER_OBJECTS,
+    depthBias: Float = 0f
 ) {
     val c0 = cam.toCameraSpace(v0)
     val c1 = cam.toCameraSpace(v1)
     val c2 = cam.toCameraSpace(v2)
     val c3 = cam.toCameraSpace(v3)
-    if (c0.z < 0.20f && c1.z < 0.20f && c2.z < 0.20f && c3.z < 0.20f) return
+    if (c0.z < 0.22f && c1.z < 0.22f && c2.z < 0.22f && c3.z < 0.22f) return
 
-    // Compute physical world-space UV extents so textures never stretch and stay crisp in 3D!
     val edgeU = dist3(v0, v1).coerceAtLeast(0.08f)
     val edgeV = dist3(v0, v3).coerceAtLeast(0.08f)
     val tileM = texture?.tileMeters ?: 1.0f
@@ -246,36 +386,13 @@ fun addWorldQuad(
         if (ax * by - ay * bx >= 0f) return
     }
 
-    // Dual-Light Cel-Shading (Warm Overhead Key + Cool Sky Fill + Fresnel Rim)
-    val n = normalize(cross(sub(v1, v0), sub(v2, v0)))
-    val ndotKey = n.x * KEY_LIGHT.x + n.y * KEY_LIGHT.y + n.z * KEY_LIGHT.z
-    val ndotFill = (n.x * FILL_LIGHT.x + n.y * FILL_LIGHT.y + n.z * FILL_LIGHT.z).coerceAtLeast(0f)
-
     val centerWorld = Vec3(
         (v0.x + v1.x + v2.x + v3.x) * 0.25f,
         (v0.y + v1.y + v2.y + v3.y) * 0.25f,
         (v0.z + v1.z + v2.z + v3.z) * 0.25f
     )
-    val viewDir = normalize(sub(cam.pos, centerWorld))
-    val ndotV = kotlin.math.abs(n.x * viewDir.x + n.y * viewDir.y + n.z * viewDir.z)
-    val rim = if (specular && ndotV < 0.44f && ndotKey > -0.2f) 0.13f else 0f
-
-    // Smoother 5-step cartoon cel ramp with warm highlight & cool ambient bounce
-    val band = when {
-        ndotKey > 0.68f -> 1.15f
-        ndotKey > 0.34f -> 1.01f
-        ndotKey > 0.04f -> 0.87f
-        ndotKey > -0.22f -> 0.74f
-        else -> 0.61f
-    }
-    val warmR = if (ndotKey > 0.48f) 0.04f else 0f
-    val coolB = if (ndotKey < 0.08f) 0.045f + ndotFill * 0.05f else ndotFill * 0.03f
-    val shaded = Color(
-        red = (baseColor.red * band + warmR + rim).coerceIn(0f, 1f),
-        green = (baseColor.green * band + warmR * 0.65f + rim).coerceIn(0f, 1f),
-        blue = (baseColor.blue * band + coolB + rim * 1.1f).coerceIn(0f, 1f),
-        alpha = baseColor.alpha
-    )
+    val n = normalize(cross(sub(v1, v0), sub(v2, v0)))
+    val (shaded, ndotKey, rim) = applyCartoonCelShading(baseColor, n, cam, centerWorld, specular)
 
     quads.add(
         ProjectedQuad(
@@ -289,9 +406,12 @@ fun addWorldQuad(
             outlineWidth = outlineW,
             target = target,
             isXrayOverlay = isXrayOverlay,
-            specular = specular && ndotKey > 0.40f,
-            isShadedSide = ndotKey < -0.15f && !isXrayOverlay && baseColor.alpha > 0.85f,
-            rimGlow = rim > 0.05f
+            specular = specular && ndotKey > 0.36f,
+            isShadedSide = ndotKey < -0.18f && !isXrayOverlay && baseColor.alpha > 0.85f,
+            rimGlow = rim > 0.05f,
+            isGlass = isGlass,
+            renderLayer = if (isXrayOverlay) LAYER_XRAY else renderLayer,
+            depthBias = depthBias
         )
     )
 
@@ -304,7 +424,7 @@ fun addWorldQuad(
             if (p.y < minY) minY = p.y
             if (p.y > maxY) maxY = p.y
         }
-        hits.add(TargetHitBox(target, minX - 10f, minY - 10f, maxX + 10f, maxY + 10f, avgDepth, cam.distTo(centerWorld)))
+        hits.add(TargetHitBox(target, minX - 10f, minY - 10f, maxX + 10f, maxY + 10f, avgDepth + depthBias, cam.distTo(centerWorld)))
     }
 }
 
@@ -317,12 +437,14 @@ fun addWorldBox(
     color: Color,
     texture: WorldTexture? = null,
     textureAlpha: Float = 0.55f,
-    outlineColor: Color? = Color(0xFF141822),
-    outlineW: Float = 1.8f,
+    outlineColor: Color? = CARTOON_INK,
+    outlineW: Float = 2.0f,
     target: FocusedTarget? = null,
     isXrayOverlay: Boolean = false,
     specular: Boolean = false,
-    yawDeg: Float = 0f
+    yawDeg: Float = 0f,
+    renderLayer: Int = LAYER_OBJECTS,
+    depthBias: Float = 0f
 ) {
     val hx = sx * 0.5f; val hy = sy * 0.5f; val hz = sz * 0.5f
     val rad = yawDeg * (PI.toFloat() / 180f)
@@ -347,14 +469,16 @@ fun addWorldBox(
             outlineW = outlineW,
             target = target,
             isXrayOverlay = isXrayOverlay,
-            specular = specular
+            specular = specular,
+            renderLayer = renderLayer,
+            depthBias = depthBias
         )
     }
 }
 
 /**
  * Sculpted 3D Tapered Trapezoid Prism — creates true sloped windshields, wedge hoods,
- * fastback roofs, angled hatchbacks, and aerodynamic car cabins!
+ * fastback roofs, and aerodynamic car cabins with exact planar faces.
  */
 fun addWorldTrapezoid(
     quads: MutableList<ProjectedQuad>,
@@ -367,11 +491,13 @@ fun addWorldTrapezoid(
     color: Color,
     texture: WorldTexture? = null,
     textureAlpha: Float = 0.50f,
-    outlineColor: Color? = Color(0xFF141822),
-    outlineW: Float = 2.0f,
+    outlineColor: Color? = CARTOON_INK,
+    outlineW: Float = 2.2f,
     target: FocusedTarget? = null,
     isXrayOverlay: Boolean = false,
-    specular: Boolean = false
+    specular: Boolean = false,
+    renderLayer: Int = LAYER_OBJECTS,
+    depthBias: Float = 0f
 ) {
     val bhw = bottomW * 0.5f
     val thw = topW * 0.5f
@@ -398,13 +524,16 @@ fun addWorldTrapezoid(
             outlineW = outlineW,
             target = target,
             isXrayOverlay = isXrayOverlay,
-            specular = specular
+            specular = specular,
+            renderLayer = renderLayer,
+            depthBias = depthBias
         )
     }
 }
 
 /**
- * Smooth Vertical 3D Cylinder (for copper moonshine still boiler, oil drums, exhaust mufflers, tree trunks!)
+ * Smooth Vertical 3D Cylinder with EXACT outward CCW winding (single-sided culling!)
+ * and a single seamless N-gon top cap — ZERO crooked back-faces or ugly vertical wireframes!
  */
 fun addWorldCylinderY(
     quads: MutableList<ProjectedQuad>,
@@ -413,56 +542,110 @@ fun addWorldCylinderY(
     cx: Float, baseY: Float, cz: Float,
     radius: Float,
     height: Float,
-    segments: Int = 10,
+    segments: Int = 14,
     color: Color,
     texture: WorldTexture? = null,
     textureAlpha: Float = 0.45f,
-    outlineColor: Color? = Color(0xFF141822),
-    outlineW: Float = 1.4f,
+    outlineColor: Color? = CARTOON_INK,
+    outlineW: Float = 1.8f,
     target: FocusedTarget? = null,
-    specular: Boolean = false
+    specular: Boolean = false,
+    renderLayer: Int = LAYER_OBJECTS,
+    depthBias: Float = 0f
 ) {
+    // Angle parameterized so outward normal points radially outward with CCW winding (v0->v1->v2->v3)
     val bot = Array(segments) { i ->
         val a = (i * 2.0 * PI / segments).toFloat()
-        Vec3(cx + cos(a) * radius, baseY, cz + sin(a) * radius)
+        Vec3(cx + sin(a) * radius, baseY, cz + cos(a) * radius)
     }
     val top = Array(segments) { i ->
         val a = (i * 2.0 * PI / segments).toFloat()
-        Vec3(cx + cos(a) * radius, baseY + height, cz + sin(a) * radius)
+        Vec3(cx + sin(a) * radius, baseY + height, cz + cos(a) * radius)
     }
     for (i in 0 until segments) {
         val next = (i + 1) % segments
+        // Outward normal: (bot[next] - bot[i]) x (top[next] - bot[i]) points radially OUTWARD!
         addWorldQuad(
             quads, hits, cam,
             bot[i], bot[next], top[next], top[i],
             baseColor = color,
             texture = texture,
             textureAlpha = textureAlpha,
-            outlineColor = outlineColor,
-            outlineW = outlineW,
+            outlineColor = outlineColor?.copy(alpha = 0.22f),
+            outlineW = 1.0f,
             target = target,
-            doubleSided = true,
-            specular = specular
+            doubleSided = false,
+            specular = specular,
+            renderLayer = renderLayer,
+            depthBias = depthBias
         )
     }
-    // Top cap
-    val topCenter = Vec3(cx, baseY + height, cz)
-    for (i in 0 until segments step 2) {
-        val i1 = (i + 1) % segments
-        val i2 = (i + 2) % segments
-        addWorldQuad(
-            quads, null, cam,
-            topCenter, top[i], top[i1], top[i2],
-            baseColor = color,
-            outlineColor = null,
-            doubleSided = true,
-            specular = specular
-        )
-    }
+    // Single seamless N-gon top cap with crisp outer comic outline (CCW looking from +Y down!)
+    val topCapVerts = ArrayList<Vec3>(segments)
+    for (i in 0 until segments) topCapVerts.add(top[i])
+    addWorldPolygon(
+        quads = quads,
+        hits = hits,
+        cam = cam,
+        worldVerts = topCapVerts,
+        baseColor = color,
+        outlineColor = outlineColor,
+        outlineW = outlineW,
+        target = target,
+        doubleSided = false,
+        specular = specular,
+        renderLayer = renderLayer,
+        depthBias = depthBias - 0.02f
+    )
 }
 
 /**
- * Smooth 12-Segment Rounded 3D Wheel with tire tread, sidewall, alloy rim, 5-spoke accents, and center hubcap!
+ * Smooth Circular Disc facing +Z or -Z (for round classic car headlights, gauges, emblems, taillights!).
+ */
+fun addWorldCircleZ(
+    quads: MutableList<ProjectedQuad>,
+    hits: MutableList<TargetHitBox>?,
+    cam: FpsCamera,
+    cx: Float, cy: Float, cz: Float,
+    radius: Float,
+    facingSignZ: Float = 1f, // +1f faces +Z (front headlights), -1f faces -Z (rear)
+    segments: Int = 12,
+    color: Color,
+    outlineColor: Color? = CARTOON_INK,
+    outlineW: Float = 1.8f,
+    target: FocusedTarget? = null,
+    specular: Boolean = true,
+    isGlass: Boolean = false,
+    renderLayer: Int = LAYER_OBJECTS,
+    depthBias: Float = -0.18f
+) {
+    val verts = ArrayList<Vec3>(segments)
+    for (i in 0 until segments) {
+        val a = (i * 2.0 * PI / segments).toFloat() * facingSignZ
+        verts.add(Vec3(cx + cos(a) * radius, cy + sin(a) * radius, cz))
+    }
+    addWorldPolygon(
+        quads = quads,
+        hits = hits,
+        cam = cam,
+        worldVerts = verts,
+        baseColor = color,
+        outlineColor = outlineColor,
+        outlineW = outlineW,
+        target = target,
+        doubleSided = false,
+        specular = specular,
+        isGlass = isGlass,
+        renderLayer = renderLayer,
+        depthBias = depthBias
+    )
+}
+
+/**
+ * Razor-Sharp 16-Segment Smooth Rounded 3D Cartoon Wheel:
+ * - Single-sided outward-wound tire tread (NO back-face distortion!)
+ * - Seamless 16-gon outer/inner tire sidewalls (NO ugly pie-slice lines!)
+ * - Depth-ordered alloy rim dish + 5 bold spokes + lug hubcap (ZERO Z-fighting!)
  */
 fun addWorldWheelOctagon(
     quads: MutableList<ProjectedQuad>,
@@ -474,92 +657,122 @@ fun addWorldWheelOctagon(
     rimRadius: Float,
     tireColor: Color,
     rimColor: Color,
-    outlineColor: Color? = Color(0xFF141822),
+    outlineColor: Color? = CARTOON_INK,
     target: FocusedTarget? = null,
     sideSign: Float = 1f
 ) {
     val hw = width * 0.5f
-    val segments = 12
-    val outerPtsIn = Array(segments) { i ->
+    val segments = 16
+    val ptsLeft = Array(segments) { i ->
         val a = (i * 2.0 * PI / segments).toFloat()
         Vec3(cx - hw, cy + sin(a) * outerRadius, cz + cos(a) * outerRadius)
     }
-    val outerPtsOut = Array(segments) { i ->
+    val ptsRight = Array(segments) { i ->
         val a = (i * 2.0 * PI / segments).toFloat()
         Vec3(cx + hw, cy + sin(a) * outerRadius, cz + cos(a) * outerRadius)
     }
 
-    // Smooth tire tread quads around circumference
+    // Smooth single-sided outward-wound tire tread
     for (i in 0 until segments) {
         val next = (i + 1) % segments
+        // Check cross product: (ptsLeft[next] - ptsLeft[i]) x (ptsRight[next] - ptsLeft[i]) points radially OUTWARD!
         addWorldQuad(
             quads, hits, cam,
-            outerPtsIn[i], outerPtsOut[i], outerPtsOut[next], outerPtsIn[next],
-            baseColor = if (i % 2 == 0) tireColor else lerpColor3D(tireColor, Color(0xFF2D3442), 0.25f),
-            outlineColor = outlineColor,
-            outlineW = 1.2f,
+            ptsLeft[i], ptsLeft[next], ptsRight[next], ptsRight[i],
+            baseColor = if (i % 2 == 0) tireColor else lerpColor3D(tireColor, Color(0xFF2D3342), 0.22f),
+            outlineColor = outlineColor?.copy(alpha = 0.25f),
+            outlineW = 1.0f,
             target = target,
-            doubleSided = true
+            doubleSided = false,
+            depthBias = -0.02f
         )
     }
 
-    val outerFaceX = cx + hw * sideSign
-    val rimFaceX = cx + (hw + 0.014f) * sideSign
-    val spokeFaceX = cx + (hw + 0.022f) * sideSign
-    val hubFaceX = cx + (hw + 0.028f) * sideSign
-
-    fun addRoundCap(faceX: Float, rad: Float, col: Color, spec: Boolean, hitTarget: FocusedTarget?, edgeOutline: Color?) {
-        for (i in 0 until segments step 2) {
-            val a0 = (i * 2.0 * PI / segments).toFloat()
-            val a1 = ((i + 1) * 2.0 * PI / segments).toFloat()
-            val a2 = ((i + 2) * 2.0 * PI / segments).toFloat()
-            val center = Vec3(faceX, cy, cz)
-            val p0 = Vec3(faceX, cy + sin(a0) * rad, cz + cos(a0) * rad)
-            val p1 = Vec3(faceX, cy + sin(a1) * rad, cz + cos(a1) * rad)
-            val p2 = Vec3(faceX, cy + sin(a2) * rad, cz + cos(a2) * rad)
-            addWorldQuad(
-                quads, hits, cam,
-                center, p0, p1, p2,
-                baseColor = col,
-                outlineColor = edgeOutline,
-                outlineW = 0.9f,
-                target = hitTarget,
-                doubleSided = true,
-                specular = spec
-            )
+    // Seamless N-gon caps facing +X (sideSign > 0) and -X (sideSign < 0)
+    fun makeXDisc(xPlane: Float, radius: Float, normalSignX: Float): List<Vec3> {
+        val list = ArrayList<Vec3>(segments)
+        for (i in 0 until segments) {
+            // For normal +X: (y,z) = (sin, cos) goes CW when viewed from +X; reverse for CCW outward normal!
+            val idx = if (normalSignX > 0f) (segments - 1 - i) else i
+            val a = (idx * 2.0 * PI / segments).toFloat()
+            list.add(Vec3(xPlane, cy + sin(a) * radius, cz + cos(a) * radius))
         }
+        return list
     }
 
-    addRoundCap(outerFaceX, outerRadius, tireColor, false, target, outlineColor?.copy(alpha = 0.55f))
-    // Recessed dark wheel dish behind spokes
-    addRoundCap(rimFaceX, rimRadius, lerpColor3D(rimColor, Color(0xFF222A38), 0.35f), true, null, outlineColor?.copy(alpha = 0.45f))
+    // Inner tire back cap (so wheel looks solid from underneath or opposite side)
+    val innerX = cx - hw * sideSign
+    addWorldPolygon(
+        quads, null, cam,
+        makeXDisc(innerX, outerRadius, -sideSign),
+        baseColor = tireColor,
+        outlineColor = outlineColor,
+        outlineW = 1.6f,
+        doubleSided = false,
+        depthBias = -0.02f
+    )
 
-    // 5 crisp alloy wheel spokes for visual realism!
+    // Outer tire sidewall cap
+    val outerX = cx + hw * sideSign
+    addWorldPolygon(
+        quads, hits, cam,
+        makeXDisc(outerX, outerRadius, sideSign),
+        baseColor = tireColor,
+        outlineColor = outlineColor,
+        outlineW = 2.2f,
+        target = target,
+        doubleSided = false,
+        depthBias = -0.04f
+    )
+
+    // Recessed dark brake/dish behind spokes
+    addWorldPolygon(
+        quads, null, cam,
+        makeXDisc(outerX + 0.008f * sideSign, rimRadius, sideSign),
+        baseColor = lerpColor3D(rimColor, Color(0xFF1F2636), 0.45f),
+        outlineColor = outlineColor,
+        outlineW = 1.8f,
+        doubleSided = false,
+        specular = true,
+        depthBias = -0.07f
+    )
+
+    // Bright outer alloy rim lip ring
+    val spokeX = outerX + 0.015f * sideSign
     val spokeCount = 5
     for (s in 0 until spokeCount) {
         val a = (s * 2.0 * PI / spokeCount).toFloat()
-        val aL = a - 0.14f
-        val aR = a + 0.14f
-        val innerR = rimRadius * 0.25f
-        val outerR = rimRadius * 0.96f
-        addWorldQuad(
-            quads, null, cam,
-            Vec3(spokeFaceX, cy + sin(aL) * innerR, cz + cos(aL) * innerR),
-            Vec3(spokeFaceX, cy + sin(aR) * innerR, cz + cos(aR) * innerR),
-            Vec3(spokeFaceX, cy + sin(aR) * outerR, cz + cos(aR) * outerR),
-            Vec3(spokeFaceX, cy + sin(aL) * outerR, cz + cos(aL) * outerR),
-            baseColor = rimColor,
-            outlineColor = null,
-            doubleSided = true,
-            specular = true
-        )
+        val aL = a - 0.17f
+        val aR = a + 0.17f
+        val inR = rimRadius * 0.24f
+        val outR = rimRadius * 0.94f
+        val v0 = Vec3(spokeX, cy + sin(aL) * inR, cz + cos(aL) * inR)
+        val v1 = Vec3(spokeX, cy + sin(aR) * inR, cz + cos(aR) * inR)
+        val v2 = Vec3(spokeX, cy + sin(aR) * outR, cz + cos(aR) * outR)
+        val v3 = Vec3(spokeX, cy + sin(aL) * outR, cz + cos(aL) * outR)
+        // Orient CCW for outward sideSign
+        if (sideSign > 0f) {
+            addWorldQuad(quads, null, cam, v0, v3, v2, v1, baseColor = rimColor, outlineColor = outlineColor, outlineW = 1.2f, doubleSided = false, specular = true, depthBias = -0.10f)
+        } else {
+            addWorldQuad(quads, null, cam, v0, v1, v2, v3, baseColor = rimColor, outlineColor = outlineColor, outlineW = 1.2f, doubleSided = false, specular = true, depthBias = -0.10f)
+        }
     }
-    // Center lug hubcap
-    addRoundCap(hubFaceX, rimRadius * 0.28f, Color(0xFF252D3D), true, null, null)
+
+    // Center hubcap
+    addWorldPolygon(
+        quads, null, cam,
+        makeXDisc(outerX + 0.022f * sideSign, rimRadius * 0.30f, sideSign),
+        baseColor = Color(0xFF283142),
+        outlineColor = outlineColor,
+        outlineW = 1.4f,
+        doubleSided = false,
+        specular = true,
+        depthBias = -0.13f
+    )
 }
 
 /**
- * Soft grounded contact shadow quad rendered right above the floor under cars, trucks, and NPCs!
+ * Soft rounded contact shadow rendered strictly on LAYER_FLOOR_DECALS (never z-fights with floor or wheels!).
  */
 fun addGroundShadow(
     quads: MutableList<ProjectedQuad>,
@@ -568,26 +781,34 @@ fun addGroundShadow(
     cz: Float,
     sx: Float,
     sz: Float,
-    alpha: Float = 0.38f
+    alpha: Float = 0.36f
 ) {
-    val hx = sx * 0.5f
-    val hz = sz * 0.5f
-    val y = 0.014f
-    addWorldQuad(
-        quads, null, cam,
-        Vec3(cx - hx, y, cz + hz),
-        Vec3(cx + hx, y, cz + hz),
-        Vec3(cx + hx, y, cz - hz),
-        Vec3(cx - hx, y, cz - hz),
-        baseColor = Color(0xFF0A0D16).copy(alpha = alpha),
+    val rx = sx * 0.5f
+    val rz = sz * 0.5f
+    val y = 0.015f
+    val segs = 12
+    val verts = ArrayList<Vec3>(segs)
+    for (i in 0 until segs) {
+        val a = (i * 2.0 * PI / segs).toFloat()
+        verts.add(Vec3(cx + sin(a) * rx, y, cz + cos(a) * rz))
+    }
+    addWorldPolygon(
+        quads = quads,
+        hits = null,
+        cam = cam,
+        worldVerts = verts,
+        baseColor = Color(0xFF0E0A16).copy(alpha = alpha),
         outlineColor = null,
         outlineW = 0f,
-        doubleSided = true
+        doubleSided = true,
+        renderLayer = LAYER_FLOOR_DECALS,
+        depthBias = 0.04f
     )
 }
 
 /**
- * Articulated 3D Cartoon Person (Grandpa Petrovich, Hired Workers, or Neighbors!)
+ * Expressive Articulated 3D Cartoon Character (Grandpa Petrovich, Hired Workers, Neighbors)
+ * with crisp comic outlines, warm colors, animated limbs, and expressive eyes!
  */
 fun addCartoonPerson3D(
     quads: MutableList<ProjectedQuad>,
@@ -606,68 +827,72 @@ fun addCartoonPerson3D(
     capColor: Color,
     target: FocusedTarget?
 ) {
-    addGroundShadow(quads, cam, x, z, 0.72f, 0.72f, alpha = 0.32f)
+    addGroundShadow(quads, cam, x, z, 0.78f, 0.78f, alpha = 0.32f)
 
     val stride = if (isWalking) sin(walkPhase) * 0.22f else 0f
     val armSwing = if (isWalking) -sin(walkPhase) * 0.24f else 0f
-    val jumpY = if (isCheering || isShocked) kotlin.math.abs(sin(walkPhase * 2.2f)) * 0.16f else 0f
+    val jumpY = if (isCheering || isShocked) abs(sin(walkPhase * 2.2f)) * 0.16f else 0f
 
     val rad = facingYawDeg * (PI.toFloat() / 180f)
     val c = cos(rad); val s = sin(rad)
     fun offsetWorld(lx: Float, ly: Float, lz: Float): Vec3 =
         Vec3(x + lx * c - lz * s, ly + jumpY, z + lx * s + lz * c)
 
-    val ink = Color(0xFF141822)
+    val ink = CARTOON_INK
 
     val lLeg = offsetWorld(-0.13f, 0.36f, stride)
     val rLeg = offsetWorld(0.13f, 0.36f, -stride)
-    addWorldBox(quads, hits, cam, lLeg.x, lLeg.y, lLeg.z, 0.19f, 0.72f, 0.20f, pantsColor, outlineColor = ink, yawDeg = facingYawDeg, target = target)
-    addWorldBox(quads, hits, cam, rLeg.x, rLeg.y, rLeg.z, 0.19f, 0.72f, 0.20f, pantsColor, outlineColor = ink, yawDeg = facingYawDeg, target = target)
+    addWorldBox(quads, hits, cam, lLeg.x, lLeg.y, lLeg.z, 0.19f, 0.70f, 0.20f, pantsColor, outlineColor = ink, outlineW = 2.2f, yawDeg = facingYawDeg, target = target)
+    addWorldBox(quads, hits, cam, rLeg.x, rLeg.y, rLeg.z, 0.19f, 0.70f, 0.20f, pantsColor, outlineColor = ink, outlineW = 2.2f, yawDeg = facingYawDeg, target = target)
 
-    // Boots
-    val lBoot = offsetWorld(-0.13f, 0.08f, stride + 0.04f)
-    val rBoot = offsetWorld(0.13f, 0.08f, -stride + 0.04f)
-    addWorldBox(quads, null, cam, lBoot.x, lBoot.y, lBoot.z, 0.20f, 0.15f, 0.28f, Color(0xFF232833), outlineColor = ink, yawDeg = facingYawDeg)
-    addWorldBox(quads, null, cam, rBoot.x, rBoot.y, rBoot.z, 0.20f, 0.15f, 0.28f, Color(0xFF232833), outlineColor = ink, yawDeg = facingYawDeg)
+    // Chunky cartoon boots
+    val lBoot = offsetWorld(-0.13f, 0.09f, stride + 0.05f)
+    val rBoot = offsetWorld(0.13f, 0.09f, -stride + 0.05f)
+    addWorldBox(quads, null, cam, lBoot.x, lBoot.y, lBoot.z, 0.21f, 0.16f, 0.30f, Color(0xFF2B2228), outlineColor = ink, outlineW = 2.2f, yawDeg = facingYawDeg)
+    addWorldBox(quads, null, cam, rBoot.x, rBoot.y, rBoot.z, 0.21f, 0.16f, 0.30f, Color(0xFF2B2228), outlineColor = ink, outlineW = 2.2f, yawDeg = facingYawDeg)
 
     val torso = offsetWorld(0f, 1.02f, 0f)
-    addWorldBox(quads, hits, cam, torso.x, torso.y, torso.z, 0.50f, 0.64f, 0.30f, shirtColor, outlineColor = ink, yawDeg = facingYawDeg, target = target)
+    addWorldBox(quads, hits, cam, torso.x, torso.y, torso.z, 0.52f, 0.64f, 0.32f, shirtColor, outlineColor = ink, outlineW = 2.4f, yawDeg = facingYawDeg, target = target)
     if (isGrandpa) {
-        val bib = offsetWorld(0f, 0.96f, 0.16f)
-        addWorldBox(quads, null, cam, bib.x, bib.y, bib.z, 0.36f, 0.44f, 0.04f, Color(0xFF335B8C), outlineColor = ink, yawDeg = facingYawDeg)
+        val bib = offsetWorld(0f, 0.96f, 0.17f)
+        addWorldBox(quads, null, cam, bib.x, bib.y, bib.z, 0.38f, 0.44f, 0.04f, Color(0xFF33629A), outlineColor = ink, outlineW = 1.8f, yawDeg = facingYawDeg, depthBias = -0.05f)
     }
 
     val armLiftY = if (isCheering || isShocked) 1.38f else 1.02f
-    val lArm = offsetWorld(-0.34f, armLiftY, armSwing)
-    val rArm = offsetWorld(0.34f, armLiftY, -armSwing)
-    addWorldBox(quads, null, cam, lArm.x, lArm.y, lArm.z, 0.16f, 0.48f, 0.16f, shirtColor, outlineColor = ink, yawDeg = facingYawDeg)
-    addWorldBox(quads, null, cam, rArm.x, rArm.y, rArm.z, 0.16f, 0.48f, 0.16f, shirtColor, outlineColor = ink, yawDeg = facingYawDeg)
+    val lArm = offsetWorld(-0.35f, armLiftY, armSwing)
+    val rArm = offsetWorld(0.35f, armLiftY, -armSwing)
+    addWorldBox(quads, null, cam, lArm.x, lArm.y, lArm.z, 0.17f, 0.48f, 0.17f, shirtColor, outlineColor = ink, outlineW = 2.1f, yawDeg = facingYawDeg)
+    addWorldBox(quads, null, cam, rArm.x, rArm.y, rArm.z, 0.17f, 0.48f, 0.17f, shirtColor, outlineColor = ink, outlineW = 2.1f, yawDeg = facingYawDeg)
 
     val head = offsetWorld(0f, 1.56f, 0f)
-    addWorldBox(quads, hits, cam, head.x, head.y, head.z, 0.38f, 0.38f, 0.36f, Color(0xFFFFCBA8), outlineColor = ink, yawDeg = facingYawDeg, target = target)
+    addWorldBox(quads, hits, cam, head.x, head.y, head.z, 0.40f, 0.40f, 0.38f, Color(0xFFFFCBA4), outlineColor = ink, outlineW = 2.4f, yawDeg = facingYawDeg, target = target)
 
-    val lEye = offsetWorld(-0.08f, 1.60f, 0.19f)
-    val rEye = offsetWorld(0.08f, 1.60f, 0.19f)
-    val eyeSize = if (isShocked) 0.09f else 0.06f
-    addWorldBox(quads, null, cam, lEye.x, lEye.y, lEye.z, eyeSize, eyeSize, 0.03f, Color.White, outlineColor = ink, outlineW = 1.4f, yawDeg = facingYawDeg)
-    addWorldBox(quads, null, cam, rEye.x, rEye.y, rEye.z, eyeSize, eyeSize, 0.03f, Color.White, outlineColor = ink, outlineW = 1.4f, yawDeg = facingYawDeg)
+    // Cartoon rosy nose + bright eyes
+    val nose = offsetWorld(0f, 1.53f, 0.21f)
+    addWorldBox(quads, null, cam, nose.x, nose.y, nose.z, 0.08f, 0.07f, 0.07f, Color(0xFFF29A82), outlineColor = ink, outlineW = 1.3f, yawDeg = facingYawDeg, depthBias = -0.06f)
+
+    val lEye = offsetWorld(-0.09f, 1.61f, 0.20f)
+    val rEye = offsetWorld(0.09f, 1.61f, 0.20f)
+    val eyeSize = if (isShocked) 0.10f else 0.07f
+    addWorldBox(quads, null, cam, lEye.x, lEye.y, lEye.z, eyeSize, eyeSize, 0.03f, Color.White, outlineColor = ink, outlineW = 1.5f, yawDeg = facingYawDeg, depthBias = -0.06f)
+    addWorldBox(quads, null, cam, rEye.x, rEye.y, rEye.z, eyeSize, eyeSize, 0.03f, Color.White, outlineColor = ink, outlineW = 1.5f, yawDeg = facingYawDeg, depthBias = -0.06f)
 
     if (isGrandpa) {
-        val stache = offsetWorld(0f, 1.48f, 0.20f)
-        addWorldBox(quads, null, cam, stache.x, stache.y, stache.z, 0.32f, 0.10f, 0.08f, Color(0xFFF6F8FC), outlineColor = ink, outlineW = 1.5f, yawDeg = facingYawDeg)
-        val cap = offsetWorld(0f, 1.79f, 0.02f)
-        addWorldBox(quads, null, cam, cap.x, cap.y, cap.z, 0.44f, 0.13f, 0.44f, capColor, outlineColor = ink, yawDeg = facingYawDeg)
-        val visor = offsetWorld(0f, 1.75f, 0.25f)
-        addWorldBox(quads, null, cam, visor.x, visor.y, visor.z, 0.34f, 0.05f, 0.14f, Color(0xFF3E4A5C), outlineColor = ink, yawDeg = facingYawDeg)
+        val stache = offsetWorld(0f, 1.46f, 0.21f)
+        addWorldBox(quads, null, cam, stache.x, stache.y, stache.z, 0.35f, 0.11f, 0.08f, Color(0xFFF8F9FD), outlineColor = ink, outlineW = 1.8f, yawDeg = facingYawDeg, depthBias = -0.08f)
+        val cap = offsetWorld(0f, 1.80f, 0.02f)
+        addWorldBox(quads, null, cam, cap.x, cap.y, cap.z, 0.46f, 0.14f, 0.46f, capColor, outlineColor = ink, outlineW = 2.2f, yawDeg = facingYawDeg)
+        val visor = offsetWorld(0f, 1.75f, 0.27f)
+        addWorldBox(quads, null, cam, visor.x, visor.y, visor.z, 0.36f, 0.05f, 0.15f, Color(0xFF3E4A5C), outlineColor = ink, outlineW = 1.8f, yawDeg = facingYawDeg)
         if (isShocked) {
             for (earSide in floatArrayOf(-1f, 1f)) {
-                val puff = offsetWorld(earSide * (0.34f + kotlin.math.abs(sin(walkPhase * 4f)) * 0.18f), 1.66f, 0f)
-                addWorldBox(quads, null, cam, puff.x, puff.y, puff.z, 0.18f, 0.18f, 0.18f, Color.White.copy(alpha = 0.85f), outlineColor = Color(0xFFFF5468), outlineW = 1.6f)
+                val puff = offsetWorld(earSide * (0.36f + abs(sin(walkPhase * 4f)) * 0.18f), 1.66f, 0f)
+                addWorldBox(quads, null, cam, puff.x, puff.y, puff.z, 0.18f, 0.18f, 0.18f, Color.White.copy(alpha = 0.88f), outlineColor = Color(0xFFFF5468), outlineW = 1.8f)
             }
         }
     } else {
-        val hair = offsetWorld(0f, 1.78f, 0f)
-        addWorldBox(quads, null, cam, hair.x, hair.y, hair.z, 0.41f, 0.14f, 0.40f, capColor, outlineColor = ink, yawDeg = facingYawDeg)
+        val hair = offsetWorld(0f, 1.79f, 0f)
+        addWorldBox(quads, null, cam, hair.x, hair.y, hair.z, 0.43f, 0.14f, 0.42f, capColor, outlineColor = ink, outlineW = 2.0f, yawDeg = facingYawDeg)
     }
 }
 
